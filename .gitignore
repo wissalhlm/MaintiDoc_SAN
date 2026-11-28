@@ -1,0 +1,16 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.env.*
+logs/
+data/qdrant/
+data/processed/
+data/demo_maintenance/mcp_audit.jsonl
+*.tmp
+storage/
+mlruns/
+backups/
+.streamlit/secrets.toml

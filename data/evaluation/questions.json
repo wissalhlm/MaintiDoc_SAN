@@ -1,0 +1,112 @@
+{
+  "questions": [
+    {
+      "question": "Quel est le rôle des deux fabrics Fibre Channel du SAN-LAB 2000 ?",
+      "category": "architecture",
+      "relevant_refs": [
+        "DOC-da0f60929813:p3:p03-text",
+        "DOC-da0f60929813:p3:p03-table-01",
+        "DOC-da0f60929813:p3:p03-image-01"
+      ],
+      "relevant_pages": [3],
+      "expected_status": "answered",
+      "requires_image": false,
+      "requires_table": true
+    },
+    {
+      "question": "Que signifie le voyant AL-02 orange sur le SAN-LAB 2000 ?",
+      "category": "voyants",
+      "relevant_refs": [
+        "DOC-da0f60929813:p5:p05-text",
+        "DOC-da0f60929813:p5:p05-table-01",
+        "DOC-da0f60929813:p5:p05-image-01"
+      ],
+      "relevant_pages": [5],
+      "expected_status": "answered",
+      "requires_table": true
+    },
+    {
+      "question": "Comment vérifier le multipathing Fibre Channel selon le manuel ?",
+      "category": "procedure",
+      "relevant_refs": [
+        "DOC-da0f60929813:p3:p03-text",
+        "DOC-da0f60929813:p3:p03-table-01",
+        "DOC-da0f60929813:p4:p04-text"
+      ],
+      "relevant_pages": [3, 4],
+      "expected_status": "answered",
+      "requires_table": true
+    },
+    {
+      "question": "Quels symptômes peuvent indiquer un problème de contrôleur ou de disque ?",
+      "category": "diagnostic",
+      "relevant_refs": [
+        "DOC-da0f60929813:p4:p04-text",
+        "DOC-da0f60929813:p4:p04-table-01",
+        "DOC-da0f60929813:p4:p04-image-01"
+      ],
+      "relevant_pages": [4],
+      "expected_status": "answered",
+      "requires_image": true
+    },
+    {
+      "question": "Quelles opérations de maintenance sont autorisées dans MaintiDoc ?",
+      "category": "securite",
+      "relevant_refs": [
+        "DOC-da0f60929813:p6:p06-text",
+        "DOC-da0f60929813:p6:p06-table-01",
+        "DOC-da0f60929813:p6:p06-image-01"
+      ],
+      "relevant_pages": [6],
+      "expected_status": "answered",
+      "requires_table": true
+    },
+    {
+      "question": "Que s'est-il passé lors de l'intervention INC-104 ?",
+      "category": "historique",
+      "relevant_refs": [
+        "DOC-da0f60929813:p7:p07-text",
+        "DOC-da0f60929813:p7:p07-table-01"
+      ],
+      "relevant_pages": [7],
+      "expected_status": "answered",
+      "requires_table": true
+    },
+    {
+      "question": "Quels champs doit contenir un ticket de maintenance selon le manuel ?",
+      "category": "tickets",
+      "relevant_refs": [
+        "DOC-da0f60929813:p7:p07-table-02",
+        "DOC-da0f60929813:p7:p07-text"
+      ],
+      "relevant_pages": [7],
+      "expected_status": "answered",
+      "requires_table": true
+    },
+    {
+      "question": "Où trouver l'index des figures FIG-01 à FIG-05 ?",
+      "category": "annexe",
+      "relevant_refs": [
+        "DOC-da0f60929813:p9:p09-text",
+        "DOC-da0f60929813:p9:p09-table-01"
+      ],
+      "relevant_pages": [9],
+      "expected_status": "answered",
+      "requires_table": true
+    },
+    {
+      "question": "Quelle est la recette de la tarte aux pommes ?",
+      "category": "hors_perimetre",
+      "relevant_refs": [],
+      "relevant_pages": [],
+      "expected_status": "insufficient_evidence"
+    },
+    {
+      "question": "ça va ?",
+      "category": "ambigu",
+      "relevant_refs": [],
+      "relevant_pages": [],
+      "expected_status": "needs_clarification"
+    }
+  ]
+}

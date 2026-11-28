@@ -1,0 +1,44 @@
+{
+  "created_at": "2026-11-27T23:08:08.877275+00:00",
+  "mode": "reranker_adaptation:calibration",
+  "num_questions": 10,
+  "pair_stats": {},
+  "adapted_model_path": null,
+  "calibrated_weights": {
+    "w_ce": 0.6,
+    "w_vec": 0.1,
+    "w_lex": 0.9,
+    "w_domain_id": 0.3,
+    "w_table": 0.0
+  },
+  "baseline_metrics": {
+    "recall@1": 0.2333333333333333,
+    "ndcg@1": 0.6,
+    "mrr@1": 0.6,
+    "recall@5": 0.5,
+    "ndcg@5": 0.5296081910965865,
+    "mrr@5": 0.6333333333333333,
+    "recall@10": 0.5,
+    "ndcg@10": 0.5296081910965865,
+    "mrr@10": 0.6333333333333333,
+    "hit_rate@1": 0.6
+  },
+  "metrics": {
+    "recall@1": 0.2333333333333333,
+    "ndcg@1": 0.6,
+    "mrr@1": 0.6,
+    "recall@5": 0.5,
+    "ndcg@5": 0.5296081910965865,
+    "mrr@5": 0.6333333333333333,
+    "recall@10": 0.5,
+    "ndcg@10": 0.5296081910965865,
+    "mrr@10": 0.6333333333333333,
+    "hit_rate@1": 0.6
+  },
+  "deltas": {
+    "recall@5": 0.0,
+    "ndcg@5": 0.0,
+    "mrr@10": 0.0,
+    "hit_rate@1": 0.0
+  }
+}

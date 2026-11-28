@@ -1,0 +1,43 @@
+{
+  "created_at": "2026-11-27T23:36:24.277877+00:00",
+  "mode": "reranker_adaptation:cross_encoder",
+  "num_questions": 10,
+  "pair_stats": {
+    "questions": 8,
+    "positives": 17,
+    "negatives": 32,
+    "total_pairs": 49
+  },
+  "adapted_model_path": "C:\\Users\\1Travlog\\OneDrive - Ecole Marocaine des Sciences de l'Ingénieur\\Bureau\\MaintiDoc_SAN\\storage\\models\\reranker_san",
+  "calibrated_weights": null,
+  "baseline_metrics": {
+    "recall@1": 0.2333333333333333,
+    "ndcg@1": 0.6,
+    "mrr@1": 0.6,
+    "recall@5": 0.5,
+    "ndcg@5": 0.5296081910965865,
+    "mrr@5": 0.6333333333333333,
+    "recall@10": 0.5,
+    "ndcg@10": 0.5296081910965865,
+    "mrr@10": 0.6333333333333333,
+    "hit_rate@1": 0.6
+  },
+  "metrics": {
+    "recall@1": 0.2333333333333333,
+    "ndcg@1": 0.6,
+    "mrr@1": 0.6,
+    "recall@5": 0.5,
+    "ndcg@5": 0.5296081910965865,
+    "mrr@5": 0.6333333333333333,
+    "recall@10": 0.5,
+    "ndcg@10": 0.5296081910965865,
+    "mrr@10": 0.6333333333333333,
+    "hit_rate@1": 0.6
+  },
+  "deltas": {
+    "recall@5": 0.0,
+    "ndcg@5": 0.0,
+    "mrr@10": 0.0,
+    "hit_rate@1": 0.0
+  }
+}

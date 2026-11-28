@@ -1,0 +1,35 @@
+services:
+  maintidoc:
+    build: .
+    container_name: maintidoc-san
+    ports:
+      - "8501:8501"
+    environment:
+      # Ollama reste externe : ne pas embarquer le modèle dans l'image.
+      MAINTIDOC_OLLAMA_HOST: http://host.docker.internal:11434
+      MAINTIDOC_LLM_MODEL: qwen3-vl:4b-instruct
+      MAINTIDOC_VISION_LLM_MODEL: qwen3-vl:4b-instruct
+      MAINTIDOC_LLM_THINK: "false"
+      MAINTIDOC_MLFLOW_TRACKING_URI: file:/app/mlruns
+      MAINTIDOC_MLFLOW_EXPERIMENT: maintidoc-rag
+      MAINTIDOC_AGENT_TOOLS_ENABLED: "true"
+      MAINTIDOC_MCP_MAX_TOOL_CALLS: "3"
+      # Provisioning auth : définir ces variables pour éviter les identifiants générés.
+      MAINTIDOC_ADMIN_PASSWORD: ${MAINTIDOC_ADMIN_PASSWORD:-}
+      MAINTIDOC_TECH_PASSWORD: ${MAINTIDOC_TECH_PASSWORD:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - maintidoc-storage:/app/storage
+      - maintidoc-mlruns:/app/mlruns
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+volumes:
+  maintidoc-storage:
+  maintidoc-mlruns:
