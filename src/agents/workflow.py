@@ -119,8 +119,8 @@ def classify_intent(query: str) -> tuple[IntentType, str]:
     if len(tokens) <= 2 and set(tokens).issubset(vague_only):
         return "ambiguous", "Intention ambiguë : plusieurs actions possibles."
 
-    # 5. Par défaut : question sur le manuel technique SAN
-    return "manual_question", "Question documentaire orientée vers le manuel SAN."
+    # 5. Par défaut : question sur le corpus documentaire (droit marocain)
+    return "manual_question", "Question documentaire sur le corpus juridique marocain."
 
 
 def parse_ticket_draft_from_query(query: str) -> dict:
@@ -227,7 +227,7 @@ def build_maintidoc_graph(indexing_service, hybrid_searcher, llm, mcp_client, se
         trace.append("2. clarify_request -> demande de précision à l'utilisateur")
         msg = (
             "Votre demande est ambiguë ou trop courte. Pouvez-vous préciser :\n"
-            "- une **question technique sur le manuel SAN** (ex. *Que signifie le code alarme AL-01 ?*),\n"
+            "- une **question juridique** (ex. *Quelle durée de conservation des documents prévoit la loi n° 43-05 ?*),\n"
             "- la **consultation de l'historique** d'un équipement (ex. *Historique de SAN-LAB-2000*),\n"
             "- la **liste des tickets ouverts** (ex. *Quels sont les tickets ouverts ?*),\n"
             "- ou la **préparation d'un ticket** (ex. *Préparer un ticket pour SAN-LAB-2000 : alerte AL-02 disque B03*)."
@@ -295,19 +295,21 @@ def build_maintidoc_graph(indexing_service, hybrid_searcher, llm, mcp_client, se
         }
 
     def rewrite_query_node(state: MaintiDocState) -> dict:
-        """Boucle contrôlée (1 seule réécriture) : enrichit la requête avec synonymes SAN."""
+        """Boucle contrôlée (1 seule réécriture) : enrichit la requête avec synonymes juridiques."""
         orig = state.get("query") or ""
         synonyms = []
         qn = normalize_text(orig)
-        if "voyant" in qn or "led" in qn or "orange" in qn or "rouge" in qn:
-            synonyms.append("alarme voyant LED AL-01 AL-02 AL-03 ALARM-TAB-01 diagnostic")
-        if "fibre" in qn or "chemin" in qn or "hba" in qn or "fabric" in qn:
-            synonyms.append("Fibre Channel FC fabric HBA chemin dégradé DIAG-FC-01")
-        if "disque" in qn or "raid" in qn:
-            synonyms.append("disque pré-alerte groupe protection DISC-02 AL-02")
-        if "capacite" in qn or "volume" in qn:
-            synonyms.append("volume capacité seuil AL-04 VOL-DB")
-        expanded = (orig + " " + " ".join(synonyms)).strip() if synonyms else f"{orig} procédure alarme composant SAN-LAB 2000"
+        if any(w in qn for w in ("loi", "article", "code", "droit", "juridique", "dahir", "decret", "constitution")):
+            synonyms.append("texte juridique loi article code dahir décret disposition légale")
+        if any(w in qn for w in ("travail", "contrat", "employeur", "salaire", "licenciement")):
+            synonyms.append("code du travail contrat de travail durée du travail")
+        if any(w in qn for w in ("famille", "mariage", "divorce", "succession", "heritier", "heredite")):
+            synonyms.append("code de la famille mariage divorce succession héritier")
+        if any(w in qn for w in ("immobilier", "foncier", "propriete", "bail", "expropriation")):
+            synonyms.append("droit immobilier foncier propriété bail expropriation")
+        if any(w in qn for w in ("ticket", "intervention", "incident", "historique")):
+            synonyms.append("ticket maintenance incident intervention")
+        expanded = (orig + " " + " ".join(synonyms)).strip() if synonyms else f"{orig} droit marocain texte juridique"
         trace = list(state.get("steps_trace") or [])
         trace.append(f"2.b rewrite_query (boucle contrôlée) -> '{expanded[:90]}'")
         return {"rewritten_query": expanded, "steps_trace": trace}
@@ -319,8 +321,8 @@ def build_maintidoc_graph(indexing_service, hybrid_searcher, llm, mcp_client, se
 
         if not evidence:
             msg = (
-                "Abstention : aucun manuel indexé ou aucune preuve trouvée dans la base vectorielle Qdrant. "
-                "Veuillez importer et indexer le manuel PDF dans l'espace **Documents**."
+                "Abstention : aucun document indexé ou aucune preuve trouvée dans la base vectorielle Qdrant. "
+                "Veuillez importer et indexer les PDF juridiques dans l'espace **Documents**."
             )
             trace.append("3. generate_manual_answer -> abstention (aucune preuve)")
             return {
@@ -341,15 +343,23 @@ def build_maintidoc_graph(indexing_service, hybrid_searcher, llm, mcp_client, se
             ),
             default=0.0,
         )
-        san_domain_hint = bool(ALARM_REGEX.search(q)) or bool(
-            q_tokens & {"san", "alarme", "voyant", "led", "controleur", "fabric", "disque", "volume",
-                        "procedure", "schema", "figure", "architecture", "ticket", "hba", "fc", "baie",
-                        "capacite", "orange", "rouge", "vert", "diagnostic", "incident", "tableau"}
+        legal_domain_hint = bool(
+            re.search(
+                r"\b(loi|article|code|droit|juridique|dahir|decret|constitution|marocain|marocaine|"
+                r"contrat|travail|famille|mariage|divorce|immobilier|foncier|expropriation|blanchiment|"
+                r"notaire|notariat|successsion|heritage)\b",
+                q,
+            )
+        ) or bool(
+            q_tokens & {"loi", "article", "droit", "juridique", "dahir", "decret", "constitution",
+                        "contrat", "travail", "famille", "mariage", "immobilier", "foncier",
+                        "expropriation", "blanchiment", "notaire", "successsion", "heritage",
+                        "texte", "disposition", "legal", "penal", "procedure", "tableau"}
         )
-        if orig_overlap < 0.15 and not san_domain_hint:
+        if orig_overlap < 0.15 and not legal_domain_hint:
             msg = (
-                "Abstention : les preuves extraites du manuel SAN-LAB 2000 ne soutiennent pas cette demande "
-                "(sujet absent du manuel ou preuves insuffisantes)."
+                "Abstention : les preuves extraites des documents juridiques indexés ne soutiennent pas cette demande "
+                "(sujet absent du corpus ou preuves insuffisantes)."
             )
             trace.append(f"3. generate_manual_answer -> abstention hors-périmètre (orig_overlap={orig_overlap:.2f})")
             return {
@@ -357,7 +367,7 @@ def build_maintidoc_graph(indexing_service, hybrid_searcher, llm, mcp_client, se
                 "answer": msg,
                 "citations": [],
                 "citation_checks": [],
-                "uncertainties": ["Preuves insuffisantes dans le manuel pour répondre sans inventer."],
+                "uncertainties": ["Preuves insuffisantes dans le corpus juridique pour répondre sans inventer."],
                 "steps_trace": trace,
             }
 
@@ -403,7 +413,7 @@ def build_maintidoc_graph(indexing_service, hybrid_searcher, llm, mcp_client, se
             status = "abstained"
             uncertainties.append("Aucune citation valide ne soutient la réponse : abstention de sécurité.")
             answer = (
-                "Abstention : aucune citation vérifiable du manuel n'a pu être validée pour cette réponse.\n\n"
+                "Abstention : aucune citation vérifiable des documents juridiques n'a pu être validée pour cette réponse.\n\n"
                 f"Éléments bruts non confirmés : {answer}"
             )
 

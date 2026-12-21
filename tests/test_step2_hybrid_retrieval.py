@@ -12,7 +12,10 @@ from src.retrieval.reranker import LexicalReranker
 from src.services.indexing_service import IndexingService
 from src.vectorstore.qdrant_store import QdrantStore
 
-MANUAL_PDF = Path(__file__).resolve().parent.parent / "data" / "documents" / "Manuel_Maintenance_SAN_Projet_Integrateur.pdf"
+LEGAL_PDF = (
+    Path(__file__).resolve().parent.parent / "data" / "documents" / "juridique_marocain"
+    / "02_notariat" / "loi-32-09-BO-6062-Fr.pdf"
+)
 
 
 def test_rrf_fusion_prioritizes_multimodal_pages():
@@ -43,20 +46,20 @@ def test_hybrid_search_reranking_and_citation_validation(tmp_path: Path):
     v_emb = FallbackVisualEmbedder()
     store = QdrantStore(path=settings.qdrant_path)
     svc = IndexingService(settings, store, t_emb, v_emb)
-    svc.index_pdf(MANUAL_PDF, document_id="SAN-MAN-001")
+    svc.index_pdf(LEGAL_PDF, document_id="JUR-LOI-3209")
 
     elements = svc.load_all_cached_elements()
     searcher = HybridSearcher(store, t_emb, v_emb, top_k_text=8, top_k_visual=6, rrf_k=60)
-    res = searcher.search("Que signifie le code alarme AL-01 chemin Fibre Channel dégradé ?")
+    res = searcher.search("Quelle est la durée du stage pour devenir notaire selon la loi 32-09 ?")
     assert len(res["text_hits"]) > 0
     assert len(res["visual_hits"]) > 0
     assert len(res["pages"]) > 0
 
     evidence, imgs = build_context(res["pages"][:3], elements, max_images=1)
-    reranked = LexicalReranker().rerank("code alarme AL-01 chemin Fibre Channel", evidence)
+    reranked = LexicalReranker().rerank("durée du stage notaire loi 32-09", evidence)
     assert len(reranked) > 0
-    # Le premier élément textuel après rerank doit contenir AL-01
-    assert any("AL-01" in ev["content"] for ev in reranked[:3])
+    # Le premier élément textuel après rerank doit concerner le stage/la profession de notaire
+    assert any("stage" in ev["content"].lower() or "notaire" in ev["content"].lower() for ev in reranked[:3])
 
     # Validation des citations : 1 vraie citation + 1 citation inventée
     real_ev = reranked[0]

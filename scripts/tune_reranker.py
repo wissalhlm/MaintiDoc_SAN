@@ -12,7 +12,7 @@ from src.retrieval.reranker_adapter import adapt_reranker
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Adapter/fine-tuner le reranker MaintiDoc sur le domaine SAN.")
+    parser = argparse.ArgumentParser(description="Adapter/fine-tuner le reranker MaintiDoc sur le corpus indexé.")
     parser.add_argument("--mode", choices=["calibration", "cross_encoder", "full"], default="calibration")
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--batch-size", type=int, default=8)

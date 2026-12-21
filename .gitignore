@@ -14,3 +14,10 @@ storage/
 mlruns/
 backups/
 .streamlit/secrets.toml
+.cache/
+**/hf_cache/
+**/huggingface/
+**/sentence_transformers/
+**/torch/
+models_cache/
+-files*

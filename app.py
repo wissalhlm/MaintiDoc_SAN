@@ -1,4 +1,4 @@
-"""Interface web Streamlit MaintiDoc — Plateforme RAG multimodale et agentique SAN.
+"""Interface web Streamlit MaintiDoc — Plateforme RAG multimodale et agentique (droit marocain).
 
 Quatre espaces fonctionnels (périmètre étapes 1 à 4) :
 1. Documents : importation PDF, extraction/indexation Qdrant, état et inventaire.
@@ -16,7 +16,7 @@ import streamlit as st
 from src.services.runtime import MaintiDocRuntime
 
 st.set_page_config(
-    page_title="MaintiDoc SAN — RAG Multimodal & Agentique",
+    page_title="MaintiDoc — RAG Multimodal & Agentique (Droit marocain)",
     page_icon="🛠️",
     layout="wide",
 )
@@ -41,8 +41,8 @@ def _init_session_state() -> None:
 def render_sidebar(rt: MaintiDocRuntime) -> None:
     inv = rt.indexing.inventory()
     with st.sidebar:
-        st.markdown("## 🛠️ MaintiDoc SAN")
-        st.caption("Assistant multimodal & agentique de maintenance (Étapes 1 à 4)")
+        st.markdown("## 🛠️ MaintiDoc")
+        st.caption("Assistant multimodal & agentique — droit marocain (Étapes 1 à 4)")
         st.divider()
         st.markdown("### État technique actif")
         st.write(f"- **Stockage Qdrant :** `{rt.settings.qdrant_path.name}/` (persistant)")
@@ -64,7 +64,7 @@ def render_sidebar(rt: MaintiDocRuntime) -> None:
 
 
 def render_documents_tab(rt: MaintiDocRuntime) -> None:
-    st.subheader("📄 Espace 1 — Gestion et indexation des manuels PDF")
+    st.subheader("📄 Espace 1 — Gestion et indexation des documents PDF juridiques")
     st.caption(
         "Extraction PyMuPDF (textes, tableaux, schémas), indexation séparée texte/visuel dans Qdrant "
         "et détection SHA-256 pour éviter toute réindexation inutile."
@@ -73,38 +73,38 @@ def render_documents_tab(rt: MaintiDocRuntime) -> None:
     col_up, col_existing = st.columns(2)
 
     with col_up:
-        st.markdown("#### Importer un nouveau manuel PDF")
-        uploaded = st.file_uploader("Sélectionner un fichier PDF SAN", type=["pdf"], key="pdf_uploader")
-        doc_id_up = st.text_input("Identifiant documentaire", value="SAN-MAN-001", key="doc_id_upload")
+        st.markdown("#### Importer un nouveau document PDF")
+        uploaded = st.file_uploader("Sélectionner un fichier PDF", type=["pdf"], key="pdf_uploader")
+        doc_id_up = st.text_input("Identifiant documentaire", value="JUR-001", key="doc_id_upload")
         force_up = st.checkbox("Forcer la réindexation si déjà présent", value=False, key="force_upload")
         if st.button("Importer et indexer le PDF importé", type="primary", disabled=uploaded is None):
             target = rt.settings.documents_dir / uploaded.name
             target.write_bytes(uploaded.getvalue())
             with st.spinner("Extraction et indexation dans Qdrant en cours..."):
-                report = rt.indexing.index_pdf(target, document_id=doc_id_up.strip() or "SAN-MAN-001",
+                report = rt.indexing.index_pdf(target, document_id=doc_id_up.strip() or "JUR-001",
                                                force_reindex=force_up)
             st.session_state.last_index_report = report
             st.rerun()
 
     with col_existing:
-        st.markdown("#### Manuels présents dans `data/documents/`")
-        pdfs = sorted(rt.settings.documents_dir.glob("*.pdf"))
+        st.markdown("#### Documents présents dans `data/documents/`")
+        pdfs = sorted(rt.settings.documents_dir.rglob("*.pdf"))
         if not pdfs:
             st.warning("Aucun PDF trouvé dans `data/documents/`.")
         else:
             selected_pdf = st.selectbox(
-                "Choisir un manuel local",
+                "Choisir un document local",
                 options=pdfs,
-                format_func=lambda p: p.name,
+                format_func=lambda p: str(p.relative_to(rt.settings.documents_dir)),
                 key="local_pdf_select",
             )
-            doc_id_local = st.text_input("Identifiant du manuel local", value="SAN-MAN-001", key="doc_id_local")
+            doc_id_local = st.text_input("Identifiant du document local", value="JUR-001", key="doc_id_local")
             force_local = st.checkbox("Forcer la réindexation complète", value=False, key="force_local")
-            if st.button("Extraire et indexer ce manuel", key="btn_index_local"):
+            if st.button("Extraire et indexer ce document", key="btn_index_local"):
                 with st.spinner(f"Traitement séquentiel de {selected_pdf.name}..."):
                     report = rt.indexing.index_pdf(
                         selected_pdf,
-                        document_id=doc_id_local.strip() or "SAN-MAN-001",
+                        document_id=doc_id_local.strip() or "JUR-001",
                         force_reindex=force_local,
                     )
                 st.session_state.last_index_report = report
@@ -173,15 +173,15 @@ def render_documents_tab(rt: MaintiDocRuntime) -> None:
 def render_assistant_tab(rt: MaintiDocRuntime) -> None:
     st.subheader("🤖 Espace 2 — Assistant documentaire & agentique (LangGraph)")
     st.caption(
-        "Posez une question technique sur le manuel SAN, demandez l'historique d'un équipement, "
+        "Posez une question juridique sur le corpus marocain, demandez l'historique d'un équipement, "
         "les tickets ouverts ou la préparation d'un ticket. Le graphe LangGraph route automatiquement la demande."
     )
 
     with st.expander("💡 Exemples de questions rapides pour la démonstration", expanded=False):
         ex_cols = st.columns(2)
         examples = [
-            "Que signifie le code d'alarme AL-01 et quelle procédure appliquer ?",
-            "Un voyant orange suffit-il à lui seul pour établir un diagnostic sur la baie SAN-LAB 2000 ?",
+            "Quelle durée de conservation des documents prévoit la loi n° 43-05 ?",
+            "Que modifie la loi n° 12-18 au Code pénal marocain ?",
             "Quel est l'historique des interventions de l'équipement SAN-LAB-2000 ?",
             "Quels sont les tickets de maintenance ouverts actuellement ?",
             "Préparer un ticket pour SAN-LAB-2000 : Alerte AL-04 capacité volume VOL-DB à 91 %, vérification tendance requise",
@@ -248,7 +248,7 @@ def render_assistant_tab(rt: MaintiDocRuntime) -> None:
             st.info("Brouillon annulé : aucun ticket n'a été créé.")
             st.rerun()
 
-    prompt = st.chat_input("Posez votre question sur le manuel SAN, l'historique ou les tickets...")
+    prompt = st.chat_input("Posez votre question juridique, sur l'historique ou les tickets...")
     if "prefill_question" in st.session_state and not prompt:
         prompt = st.session_state.pop("prefill_question")
 
@@ -410,7 +410,7 @@ def main() -> None:
     rt = get_runtime()
     render_sidebar(rt)
 
-    st.title("🛠️ MaintiDoc — Assistance multimodale & agentique de maintenance SAN")
+    st.title("🛠️ MaintiDoc — Assistant RAG multimodal & agentique (droit marocain)")
     t1, t2, t3, t4 = st.tabs([
         "📄 1. Documents",
         "🤖 2. Assistant documentaire",

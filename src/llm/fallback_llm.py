@@ -35,8 +35,8 @@ class ExtractiveLLM:
         if not candidates or candidates[0][0] <= 0:
             return {
                 "status": "needs_clarification",
-                "answer": "Aucune preuve suffisamment pertinente dans le manuel pour répondre avec certitude. "
-                          "Précisez le code d'alarme, le composant ou le contexte.",
+                "answer": "Aucune preuve suffisamment pertinente dans les documents juridiques pour répondre avec certitude. "
+                          "Précisez la loi, l'article, le code ou le contexte.",
                 "citations": [],
                 "uncertainties": ["Preuves insuffisantes : abstention (mode extractif local)."],
             }

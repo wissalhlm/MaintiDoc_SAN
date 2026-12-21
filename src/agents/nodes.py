@@ -20,7 +20,8 @@ AMBIGUOUS_PATTERNS = [
     r"\b(truc|machin|bidule|problème|souci|panne)\b",
 ]
 _DOC_MIXED_RE = re.compile(
-    r"\b(manuel|proc[ée]dure|sch[ée]ma|figure|que signifie|signification|comment v[ée]rifier|tableau|page|selon le)\b",
+    r"\b(manuel|proc[ée]dure|sch[ée]ma|figure|que signifie|signification|comment v[ée]rifier|tableau|page|selon le|"
+    r"loi|article|droit|juridique|code|contrat|dahir|decret|constitution)\b",
     re.IGNORECASE,
 )
 
@@ -34,6 +35,9 @@ def _timings(state: AgentState, key: str, elapsed_ms: float) -> dict[str, float]
 def _is_pure_operational_query(state: AgentState, tool_results: list[dict[str, Any]]) -> bool:
     if not agent_tools.has_successful_tools(tool_results):
         return False
+    # Si la requête porte sur un ticket de préparation, répondre directement sans LLM.
+    if any(r.get("tool") == "prepare_ticket" and r.get("ok") for r in tool_results):
+        return True
     if state.get("user_images") or (state.get("visual_query") or "").strip():
         return False
     question = state.get("question") or ""
@@ -106,12 +110,12 @@ def analyze_question(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]
             "question": question,
             "visual_query": visual_query,
             "needs_clarification": True,
-            "clarification_question": "Pouvez-vous préciser l'équipement, le voyant, le code ou la page concernée ?",
+            "clarification_question": "Pouvez-vous préciser la loi, l'article, le document ou la page concernée ?",
             "status": "needs_clarification",
             "answer": GeneratedAnswer(
                 status=AnswerStatus.NEEDS_CLARIFICATION,
                 answer="La question est trop ambiguë pour être documentaire.",
-                clarification_question="Pouvez-vous préciser l'équipement, le voyant, le code ou la page concernée ?",
+                clarification_question="Pouvez-vous préciser la loi, l'article, le document ou la page concernée ?",
                 uncertainties=["Clarification requise avant recherche."],
             ),
             "steps": steps,
@@ -183,15 +187,17 @@ def rewrite_query(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
     orig = (state.get("question") or "").strip()
     q_low = orig.lower()
     hints: list[str] = []
-    if any(w in q_low for w in ("voyant", "led", "orange", "rouge", "vert", "alarme")):
-        hints.append("alarme voyant LED AL-01 AL-02 AL-03 AL-04 diagnostic")
-    if any(w in q_low for w in ("fibre", "fc", "fabric", "chemin", "multipath", "hba")):
-        hints.append("Fibre Channel FC fabric HBA multipathing chemin dégradé")
-    if any(w in q_low for w in ("disque", "raid", "contrôleur", "controleur")):
-        hints.append("contrôleur disque groupe protection RAID")
+    if any(w in q_low for w in ("loi", "article", "code", "droit", "juridique", "dahir", "decret", "constitution")):
+        hints.append("texte juridique loi article code dahir décret disposition légale")
+    if any(w in q_low for w in ("travail", "contrat", "employeur", "salaire", "licenciement")):
+        hints.append("code du travail contrat de travail durée du travail")
+    if any(w in q_low for w in ("famille", "mariage", "divorce", "succession", "heritier")):
+        hints.append("code de la famille mariage divorce succession")
+    if any(w in q_low for w in ("immobilier", "foncier", "propriete", "bail", "expropriation")):
+        hints.append("droit immobilier foncier propriété bail expropriation")
     if any(w in q_low for w in ("ticket", "intervention", "incident", "historique")):
         hints.append("ticket maintenance incident intervention")
-    rewritten = f"{orig} {' '.join(hints)}".strip() if hints else f"{orig} SAN-LAB 2000 procédure"
+    rewritten = f"{orig} {' '.join(hints)}".strip() if hints else f"{orig} droit marocain texte juridique"
     return {
         "rewritten_question": rewritten,
         "steps": _step(state, f"réécriture contrôlée de requête (tentative {int(state.get('attempts', 0)) + 1})"),
@@ -222,6 +228,19 @@ def retrieve_evidence(state: AgentState, runtime: AgentRuntime) -> dict[str, Any
             steps.append("aucune preuve documentaire, mais des données MCP sont disponibles")
             return {"retrieval": result, "selected": [], "images": [], "attempts": attempts,
                     "timings_ms": timings, "status": "retrieved", "steps": steps}
+        # Hors-sujet rapide : si le score max est quasi nul, on évite le LLM.
+        max_score = max((getattr(c, "score", 0.0) or 0.0 for c in (result.candidates if hasattr(result, "candidates") else [])), default=0.0)
+        if max_score < 0.01 and not state.get("user_images"):
+            return {
+                "retrieval": result, "selected": [], "images": [], "attempts": attempts,
+                "timings_ms": timings, "status": "insufficient_evidence",
+                "answer": GeneratedAnswer(
+                    status=AnswerStatus.INSUFFICIENT_EVIDENCE,
+                    answer="Aucun document du corpus ne traite ce sujet.",
+                    uncertainties=["Aucune correspondance trouvée dans les documents juridiques autorisés."],
+                ),
+                "steps": steps,
+            }
         # Boucle contrôlée : autorise au plus 1 réécriture si aucune preuve trouvée au 1er essai.
         if (
             getattr(runtime.settings, "controlled_rewrite_enabled", True)
@@ -240,7 +259,7 @@ def retrieve_evidence(state: AgentState, runtime: AgentRuntime) -> dict[str, Any
             "status": "insufficient_evidence",
             "answer": GeneratedAnswer(
                 status=AnswerStatus.INSUFFICIENT_EVIDENCE,
-                answer="Aucune preuve pertinente n'a été trouvée dans les manuels autorisés.",
+                answer="Aucune preuve pertinente n'a été trouvée dans les documents juridiques autorisés.",
                 uncertainties=["Le corpus ne contient pas d'information suffisante pour répondre."],
             ),
             "steps": steps,
@@ -325,9 +344,8 @@ def verify_answer(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
         text = (answer.answer or "").strip()
         if len(text) >= 30 and not text.lower().startswith(("aucune", "je ne", "insufficient")):
             answer.status = AnswerStatus.ANSWERED
-            if answer.clarification_question:
-                answer.uncertainties.append(f"Clarification initiale du modèle : {answer.clarification_question}")
-                answer.clarification_question = None
+            # Supprimer silencieusement la question de clarification superflue.
+            answer.clarification_question = None
             answer.uncertainties.append("Statut relevé à answered : la réponse s'appuie sur des citations valides.")
     tool_context = agent_tools.has_successful_tools(state.get("tool_results"))
     if answer.status == AnswerStatus.ANSWERED and not valid_citations:

@@ -79,7 +79,7 @@ def ingest_pdf(pdf_bytes: bytes, file_name: str, settings: Settings | None = Non
         raise IngestionError("Le PDF fourni est vide.")
 
     digest = sha256_bytes(pdf_bytes)
-    logical_name = safe_filename(file_name).lower()
+    logical_name = file_name.replace("\\", "/").rsplit("/", 1)[-1].lower()
     document_id = f"DOC-{sha256_bytes(logical_name.encode('utf-8'))[:12]}"
     doc_dir = settings.processed_dir / document_id
     images_dir = doc_dir / "images"

@@ -12,8 +12,12 @@ from src.vectorstore.indexer import DocumentIndexer
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Indexer des PDF MaintiDoc dans Qdrant local.")
-    parser.add_argument("pdf", nargs="*", help="Fichier(s) PDF à indexer (défaut: data/raw/*.pdf)")
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    parser = argparse.ArgumentParser(description="Indexer des PDF du corpus juridique dans Qdrant local.")
+    parser.add_argument("pdf", nargs="*", help="Fichier(s) PDF à indexer (défaut: data/documents/**/*.pdf)")
     parser.add_argument("--list", action="store_true", help="Lister les documents indexés")
     parser.add_argument("--delete", metavar="DOC_ID", help="Supprimer un document de l'index")
     parser.add_argument("--reindex", metavar="DOC_ID", help="Réindexer un document existant")
@@ -38,9 +42,9 @@ def main() -> int:
         print(result.message)
         return 0
 
-    pdfs = [Path(p) for p in args.pdf] if args.pdf else sorted((settings.data_dir / "raw").glob("*.pdf"))
+    pdfs = [Path(p) for p in args.pdf] if args.pdf else sorted(settings.documents_dir.rglob("*.pdf"))
     if not pdfs:
-        print("Aucun PDF trouvé dans data/raw.")
+        print("Aucun PDF trouvé dans data/documents/.")
         return 1
     for pdf in pdfs:
         try:

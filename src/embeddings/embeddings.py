@@ -6,15 +6,26 @@ from pathlib import Path
 from typing import Iterable
 
 import numpy as np
-import torch
 from PIL import Image
-from sentence_transformers import SentenceTransformer
+
+try:  # sentence-transformers peut être indisponible (DLL bloquée, paquet absent)
+    import torch
+except Exception:  # pragma: no cover
+    torch = None
+try:
+    from sentence_transformers import SentenceTransformer
+    _ST_AVAILABLE = True
+except Exception:  # pragma: no cover
+    SentenceTransformer = None  # type: ignore[assignment]
+    _ST_AVAILABLE = False
 
 from config.settings import Settings, get_settings
 from src.common.exceptions import EmbeddingError
+from src.embeddings.text_embedder import HashingTextEmbedder, build_text_embedder
+from src.embeddings.visual_embedder import build_visual_embedder
 
 
-def _load_sentence_transformer(model_name: str) -> SentenceTransformer:
+def _load_sentence_transformer(model_name: str) -> "SentenceTransformer":
     """Charge d'abord depuis le cache local pour éviter la latence réseau HF."""
     try:
         return SentenceTransformer(model_name, device="cpu", local_files_only=True)
@@ -23,16 +34,42 @@ def _load_sentence_transformer(model_name: str) -> SentenceTransformer:
 
 
 class EmbeddingService:
-    """Chargement paresseux et séquentiel des encodeurs BGE-M3 et CLIP (CPU)."""
+    """Chargement paresseux et séquentiel des encodeurs BGE-M3 et CLIP (CPU).
+
+    Si sentence-transformers est indisponible, bascule automatiquement sur les
+    embedders de repli (hashing texte / couleur+hash visuel) pour rester
+    fonctionnel en mode dégradé.
+    """
 
     def __init__(self, settings: Settings | None = None):
         self.settings = settings or get_settings()
-        self._text_model: SentenceTransformer | None = None
-        self._image_model: SentenceTransformer | None = None
+        self._degraded = not _ST_AVAILABLE
+        self._text_model = None
+        self._image_model = None
+        self._text_embedder = None
+        self._image_embedder = None
+        if self._degraded:
+            try:
+                self._text_embedder = build_text_embedder(
+                    preference=self.settings.text_embedder,
+                    model_name=self.settings.text_model,
+                    hash_dim=self.settings.hash_dim,
+                )
+            except Exception:
+                self._text_embedder = HashingTextEmbedder(self.settings.hash_dim)
+            try:
+                self._image_embedder = build_visual_embedder(
+                    preference=self.settings.visual_embedder,
+                    model_name=self.settings.visual_model,
+                )
+            except Exception:
+                from src.embeddings.visual_embedder import FallbackVisualEmbedder
+                self._image_embedder = FallbackVisualEmbedder()
         self._text_query_cache: OrderedDict[str, list[float]] = OrderedDict()
         self._visual_query_cache: OrderedDict[str, list[float]] = OrderedDict()
         self._cache_limit = max(8, int(getattr(self.settings, "retrieval_cache_size", 64)))
-        torch.set_num_threads(max(1, self.settings.torch_num_threads))
+        if torch is not None:
+            torch.set_num_threads(max(1, self.settings.torch_num_threads))
 
     # ---------- cycle de vie ----------
     def _load_text_model(self) -> SentenceTransformer:
@@ -48,13 +85,13 @@ class EmbeddingService:
     def unload_text_model(self) -> None:
         self._text_model = None
         gc.collect()
-        if torch.cuda.is_available():
+        if torch is not None and torch.cuda.is_available():
             torch.cuda.empty_cache()
 
     def unload_image_model(self) -> None:
         self._image_model = None
         gc.collect()
-        if torch.cuda.is_available():
+        if torch is not None and torch.cuda.is_available():
             torch.cuda.empty_cache()
 
     def unload_all(self) -> None:
@@ -83,6 +120,21 @@ class EmbeddingService:
             cached = self._cache_get(self._text_query_cache, cache_key)
             if cached is not None:
                 return [cached]
+        if self._degraded:
+            if self._text_embedder is None:
+                try:
+                    self._text_embedder = build_text_embedder(
+                        preference="hashing", hash_dim=self.settings.hash_dim,
+                    )
+                except Exception:
+                    self._text_embedder = HashingTextEmbedder(self.settings.hash_dim)
+            arr = np.asarray(self._text_embedder.encode(items), dtype=np.float32)
+            if arr.ndim == 1:
+                arr = arr.reshape(1, -1)
+            out = arr.tolist()
+            if len(items) == 1:
+                self._cache_put(self._text_query_cache, f"{self.settings.text_embedding_model}::{items[0]}", out[0])
+            return out
         model = self._load_text_model()
         vectors = model.encode(
             items,
@@ -115,6 +167,20 @@ class EmbeddingService:
                     images.append(img.convert("RGB"))
             except Exception as exc:
                 raise EmbeddingError(f"Image illisible {path}: {exc}") from exc
+        if self._degraded:
+            if self._image_embedder is None:
+                try:
+                    self._image_embedder = build_visual_embedder(
+                        preference="fallback", model_name=self.settings.visual_model,
+                    )
+                except Exception:
+                    from src.embeddings.visual_embedder import FallbackVisualEmbedder
+                    self._image_embedder = FallbackVisualEmbedder()
+            raw_list = [p.read_bytes() for p in paths]
+            arr = np.asarray(self._image_embedder.encode_images(raw_list), dtype=np.float32)
+            if arr.ndim == 1:
+                arr = arr.reshape(1, -1)
+            return arr.tolist()
         model = self._load_image_model()
         vectors = model.encode(
             images,
@@ -147,6 +213,19 @@ class EmbeddingService:
         items = [q for q in queries if q and q.strip()]
         if not items:
             return []
+        if self._degraded:
+            if self._image_embedder is None:
+                try:
+                    self._image_embedder = build_visual_embedder(
+                        preference="fallback", model_name=self.settings.visual_model,
+                    )
+                except Exception:
+                    from src.embeddings.visual_embedder import FallbackVisualEmbedder
+                    self._image_embedder = FallbackVisualEmbedder()
+            arr = np.asarray(self._image_embedder.encode_text(items), dtype=np.float32)
+            if arr.ndim == 1:
+                arr = arr.reshape(1, -1)
+            return arr.tolist()
         model = self._load_image_model()
         vectors = model.encode(
             items,

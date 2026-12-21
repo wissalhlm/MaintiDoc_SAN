@@ -15,7 +15,10 @@ from config.settings import Settings
 from src.agents.workflow import classify_intent
 from src.services.runtime import MaintiDocRuntime
 
-MANUAL_PDF = Path(__file__).resolve().parent.parent / "data" / "documents" / "Manuel_Maintenance_SAN_Projet_Integrateur.pdf"
+LEGAL_PDF = (
+    Path(__file__).resolve().parent.parent / "data" / "documents" / "juridique_marocain"
+    / "02_notariat" / "loi-32-09-BO-6062-Fr.pdf"
+)
 
 
 def test_intent_classifier_four_core_routes_and_ambiguity():
@@ -38,14 +41,14 @@ def test_langgraph_workflow_routes_abstention_and_limits(tmp_path: Path):
         llm_backend="extractive",
     )
     rt = MaintiDocRuntime(settings=settings)
-    rt.indexing.index_pdf(MANUAL_PDF, document_id="SAN-MAN-001")
+    rt.indexing.index_pdf(LEGAL_PDF, document_id="JUR-LOI-3209")
 
-    # 1. Question sur le manuel -> citations valides
-    r_man = rt.ask("Que signifie l'alarme AL-01 et quel composant est concerné ?")
+    # 1. Question juridique sur le corpus -> citations valides
+    r_man = rt.ask("Quelle est la durée du stage prévue pour les candidats à la profession de notaire ?")
     assert r_man["intent"] == "manual_question"
     assert r_man["status"] == "answered"
     assert len(r_man["citations"]) >= 1
-    assert "AL-01" in r_man["answer"]
+    assert "stage" in r_man["answer"].lower() or "notaire" in r_man["answer"].lower()
 
     # 2. Demande ambiguë -> clarification
     r_amb = rt.ask("problème")
@@ -80,7 +83,7 @@ def test_langgraph_workflow_routes_abstention_and_limits(tmp_path: Path):
     assert after_count == before_count  # aucune écriture sans validation humaine
 
     # 7. Limite d'appels d'outils respectée
-    r_lim = rt.graph.invoke({"query": "Que signifie AL-03 ?", "tool_calls_count": 3, "max_tool_calls": 3})
+    r_lim = rt.graph.invoke({"query": "Que prévoit l'article 7 de la loi 32-09 ?", "tool_calls_count": 3, "max_tool_calls": 3})
     assert r_lim["status"] in ("abstained", "error")
 
     rt.close()

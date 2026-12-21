@@ -12,7 +12,7 @@ from src.agents.workflow import run_agent
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Pose une question à MaintiDoc_SAN en CLI.")
+    parser = argparse.ArgumentParser(description="Pose une question à MaintiDoc en CLI.")
     parser.add_argument("question")
     parser.add_argument("--visual-query", default=None)
     parser.add_argument("--image", default=None, help="Image utilisateur à analyser (png/jpg/jpeg/webp).")

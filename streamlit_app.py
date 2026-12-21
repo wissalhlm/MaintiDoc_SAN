@@ -830,7 +830,7 @@ def _login() -> AuthenticatedUser | None:
             'box-shadow:0 8px 24px rgba(37,99,235,.3);margin-bottom:1rem">🛠️</div>'
             '<div class="md-kicker" style="justify-content:center">MaintiDoc SAN</div>'
             '<div class="md-title" style="font-size:1.5rem">Connexion</div>'
-            '<div class="md-subtitle" style="margin-top:.4rem">Assistant IA de maintenance industrielle</div>'
+            '<div class="md-subtitle" style="margin-top:.4rem">Assistant IA — Droit marocain</div>'
             '</div>',
             unsafe_allow_html=True,
         )
@@ -1078,7 +1078,7 @@ def _ask_page(user: AuthenticatedUser) -> None:
         "Votre question",
         max_chars=settings.max_question_chars,
         height=120,
-        placeholder="Ex : Que signifie le voyant AL-02 orange sur le panneau SAN-LAB-2000 ?",
+        placeholder="Ex : Quelle durée de conservation des documents prévoit la loi n° 43-05 ?",
         label_visibility="collapsed",
     )
     c_up, c_info = st.columns([1.6, 1])
@@ -1087,7 +1087,7 @@ def _ask_page(user: AuthenticatedUser) -> None:
             "Image du problème (optionnel)",
             type=["png", "jpg", "jpeg", "webp"],
             label_visibility="collapsed",
-            help="Photo, voyant, schéma — analysée par qwen3-vl:4b-instruct uniquement si nécessaire.",
+            help="Photo, document, schéma — analysée par qwen3-vl:4b-instruct uniquement si nécessaire.",
         )
         if uploaded_image is not None:
             st.image(uploaded_image, caption=uploaded_image.name, width=220)
@@ -1179,7 +1179,7 @@ def _documents_page(user: AuthenticatedUser) -> None:
     _page_header(
         "Corpus documentaire",
         "Documents",
-        "Indexation, suivi et suppression contrôlée des PDF du corpus industriel.",
+        "Indexation, suivi et suppression contrôlée des PDF du corpus juridique marocain.",
     )
 
     from src.ingestion.metadata_manager import list_documents
@@ -1806,7 +1806,7 @@ def _sidebar(user: AuthenticatedUser) -> str:
             '<div style="font-family:Space Grotesk;font-weight:700;color:#F8FAFC;'
             'font-size:.98rem;line-height:1.1">MaintiDoc SAN</div>'
             '<div style="font-size:.7rem;color:#64748B;letter-spacing:.08em;'
-            'text-transform:uppercase;margin-top:.15rem">Industrial AI</div>'
+            'text-transform:uppercase;margin-top:.15rem">IA juridique</div>'
             '</div></div>',
             unsafe_allow_html=True,
         )
@@ -1853,7 +1853,7 @@ def _sidebar(user: AuthenticatedUser) -> str:
 
 def main() -> None:
     st.set_page_config(
-        page_title="MaintiDoc SAN — Assistant IA Maintenance",
+        page_title="MaintiDoc — Assistant IA Droit marocain",
         page_icon="🛠️",
         layout="wide",
         initial_sidebar_state="expanded",

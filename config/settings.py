@@ -54,7 +54,7 @@ class Settings:
     # Arborescence active
     data_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "data")
     storage_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "storage")
-    documents_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "data" / "documents")
+    documents_dir: Path = field(default_factory=lambda: Path(_env("MAINTIDOC_DOCUMENTS_DIR", "") or (PROJECT_ROOT / "data" / "documents")))
     processed_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "storage" / "processed")
     images_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "storage" / "images")
     qdrant_path: Path = field(default_factory=lambda: Path(_env("MAINTIDOC_QDRANT_PATH", str(PROJECT_ROOT / "storage" / "qdrant"))))

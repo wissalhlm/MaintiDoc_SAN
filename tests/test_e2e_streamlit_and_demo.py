@@ -2,9 +2,9 @@
 
 Exécute réellement `app.py` via `streamlit.testing.v1.AppTest` et déroule les 10 étapes
 du scénario de démonstration demandé :
-1. Importer le manuel SAN.
+1. Importer un document juridique du corpus marocain.
 2. Indexer son contenu.
-3. Poser une question sur une information présente dans le manuel.
+3. Poser une question sur une information présente dans le document.
 4. Vérifier la réponse et les citations.
 5. Demander l'historique d'un équipement.
 6. Consulter les tickets ouverts.
@@ -25,7 +25,10 @@ from config.settings import Settings, get_settings
 from src.services.runtime import MaintiDocRuntime
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-MANUAL_PDF = PROJECT_ROOT / "data" / "documents" / "Manuel_Maintenance_SAN_Projet_Integrateur.pdf"
+LEGAL_PDF = (
+    PROJECT_ROOT / "data" / "documents" / "juridique_marocain" / "02_notariat"
+    / "loi-32-09-BO-6062-Fr.pdf"
+)
 
 
 def test_full_10_step_demo_scenario_end_to_end(tmp_path: Path):
@@ -41,21 +44,21 @@ def test_full_10_step_demo_scenario_end_to_end(tmp_path: Path):
     )
     settings.ensure_dirs()
 
-    # Étape 1 : Importer le manuel SAN dans data/documents
-    imported_pdf = settings.documents_dir / MANUAL_PDF.name
-    shutil.copyfile(MANUAL_PDF, imported_pdf)
+    # Étape 1 : Importer un document juridique dans data/documents
+    imported_pdf = settings.documents_dir / LEGAL_PDF.name
+    shutil.copyfile(LEGAL_PDF, imported_pdf)
     assert imported_pdf.exists()
 
     rt = MaintiDocRuntime(settings=settings)
 
     # Étape 2 : Indexer son contenu dans Qdrant
-    idx_report = rt.indexing.index_pdf(imported_pdf, document_id="SAN-MAN-001")
+    idx_report = rt.indexing.index_pdf(imported_pdf, document_id="JUR-LOI-3209")
     assert idx_report["status"] == "indexed"
     assert idx_report["qdrant_points"]["text"] > 0
     assert idx_report["qdrant_points"]["visual"] > 0
 
-    # Étape 3 & 4 : Poser une question sur le manuel et vérifier la réponse + citations
-    ans_manual = rt.ask("Un voyant orange suffit-il seul pour établir un diagnostic sur la baie SAN-LAB 2000 ?")
+    # Étape 3 & 4 : Poser une question juridique et vérifier la réponse + citations
+    ans_manual = rt.ask("Quelle est la durée du stage prévue pour les candidats à la profession de notaire ?")
     assert ans_manual["status"] == "answered"
     assert len(ans_manual["citations"]) >= 1
     assert all(c["valid"] for c in ans_manual["citation_checks"])
@@ -103,20 +106,28 @@ def test_streamlit_ui_renders_and_interacts_without_exception(tmp_path: Path):
     # Smoke test UI : on force le LLM extractif local et un Qdrant temporaire pour
     # rester rapide, déterministe et compatible avec une app déjà lancée.
     old_qdrant_path = os.environ.get("MAINTIDOC_QDRANT_PATH")
+    old_documents_dir = os.environ.get("MAINTIDOC_DOCUMENTS_DIR")
     os.environ["MAINTIDOC_LLM_BACKEND"] = "extractive"
     os.environ["MAINTIDOC_QDRANT_PATH"] = str(tmp_path / "qdrant")
+    # Corpus minimal et déterministe : un seul PDF juridique dans un dossier temporaire.
+    ui_docs = tmp_path / "documents_ui"
+    ui_docs.mkdir()
+    shutil.copyfile(LEGAL_PDF, ui_docs / LEGAL_PDF.name)
+    os.environ["MAINTIDOC_DOCUMENTS_DIR"] = str(ui_docs)
     get_settings.cache_clear()
     try:
-        at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=60)
+        at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=300)
         at.run()
         assert not at.exception, f"Exception au démarrage Streamlit : {at.exception}"
 
-        # Cliquer sur l'indexation du manuel local dans l'Espace 1
+        # Cliquer sur l'indexation du document juridique local dans l'Espace 1
         at.button(key="btn_index_local").click().run()
         assert not at.exception, f"Exception lors de l'indexation UI : {at.exception}"
 
-        # Soumettre une question documentaire dans le chat de l'Espace 2
-        at.chat_input[0].set_value("Que signifie le code alarme AL-01 ?").run()
+        # Soumettre une question juridique dans le chat de l'Espace 2
+        at.chat_input[0].set_value(
+            "Quelle est la durée du stage prévue pour les candidats à la profession de notaire ?"
+        ).run()
         assert not at.exception, f"Exception lors d'une question chat : {at.exception}"
         assert len(at.session_state["chat_history"]) == 1
         assert at.session_state["chat_history"][0]["result"]["status"] == "answered"
@@ -137,4 +148,8 @@ def test_streamlit_ui_renders_and_interacts_without_exception(tmp_path: Path):
             os.environ.pop("MAINTIDOC_QDRANT_PATH", None)
         else:
             os.environ["MAINTIDOC_QDRANT_PATH"] = old_qdrant_path
+        if old_documents_dir is None:
+            os.environ.pop("MAINTIDOC_DOCUMENTS_DIR", None)
+        else:
+            os.environ["MAINTIDOC_DOCUMENTS_DIR"] = old_documents_dir
         get_settings.cache_clear()

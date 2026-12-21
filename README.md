@@ -1,8 +1,8 @@
-# MaintiDoc SAN — Plateforme RAG Multimodale, Agentique & Sécurisée (Étapes 1 à 7)
+# MaintiDoc — Plateforme RAG Multimodale, Agentique & Sécurisée (Étapes 1 à 7)
 
-Projet intégrateur indépendant d'assistance à la maintenance des équipements SAN (`SAN-LAB 2000` pédagogique), combinant **stockage vectoriel persistant Qdrant**, **recherche hybride texte + tableaux + images avec fusion RRF**, **orchestration agentique LangChain / LangGraph**, **intégration MCP réelle (serveur + client stdio)** et **validation humaine obligatoire avant toute création de ticket**.
+Projet intégrateur indépendant d'assistance documentaire pour le **droit marocain** : le corpus `data/documents/juridique_marocain/` contient 29 textes juridiques (constitution, codes, lois, dahirs, décrets, bulletins officiels) en français et en arabe. La plateforme combine **stockage vectoriel persistant Qdrant**, **recherche hybride texte + tableaux + images avec fusion RRF**, **orchestration agentique LangChain / LangGraph**, **intégration MCP réelle (serveur + client stdio)** et **validation humaine obligatoire avant toute création de ticket**.
 
-> **Périmètre :** les 7 étapes de la feuille de route sont implémentées dans le code (hors client Telegram/Discord). Sont inclus : adaptation/calibration ciblée du reranker (`scripts/tune_reranker.py`), boucle contrôlée de réécriture de requête, chemin rapide MCP sans appel LLM sur requêtes purement opérationnelles, et observabilité des latences par étape. Restent à valider en conditions réelles : build Docker (daemon indisponible lors des tests), OCR sur PDF réellement scanné, et évaluation LLM complète `run_evaluation.py --mode answer`. Les données MCP/tickets sont **simulées** ; Telegram/Discord restent hors périmètre.
+> **Périmètre :** les 7 étapes de la feuille de route sont implémentées dans le code (hors client Telegram/Discord). Sont inclus : adaptation/calibration ciblée du reranker (`scripts/tune_reranker.py`), boucle contrôlée de réécriture de requête, chemin rapide MCP sans appel LLM sur requêtes purement opérationnelles, et observabilité des latences par étape. Restent à valider en conditions réelles : build Docker (daemon indisponible lors des tests), OCR sur PDF réellement scanné, et évaluation LLM complète `run_evaluation.py --mode answer`. La couche MCP (équipements `SAN-LAB`, historique, tickets) reste une **démonstration agentique fictive** indépendante du corpus juridique. Les données MCP/tickets sont **simulées** ; Telegram/Discord restent hors périmètre.
 
 ---
 
@@ -16,7 +16,7 @@ MaintiDoc_SAN/
 │   ├── settings.py                     # Paramètres centralisés (.env / variables d'env)
 │   └── logging_config.py               # Journalisation console + fichier logs/maintidoc.log
 ├── data/
-│   ├── documents/                      # Manuels PDF sources
+│   ├── documents/                      # Corpus PDF juridique marocain (juridique_marocain/**)
 │   ├── raw/                            # PDF sources pour scripts/index_documents.py
 │   ├── processed/                      # Ancien manifeste prototype (historique)
 │   ├── qdrant/                         # Ancienne base prototype (historique)
@@ -149,10 +149,10 @@ L'application active s'ouvre sur `http://localhost:8501`. Le prototype historiqu
 
 ## 4. Scénario de démonstration pas-à-pas (Soutenance de samedi)
 
-1. **Espace 1 — Documents** : sélectionner `Manuel_Maintenance_SAN_Projet_Integrateur.pdf` (déjà présent dans `data/documents/` ou importer via le bouton d'upload) puis cliquer sur **Extraire et indexer ce manuel**. Observer les compteurs Qdrant et recliquer une seconde fois pour démontrer que la réindexation inutile est évitée (`SHA-256`).
-2. **Espace 2 — Assistant documentaire** :
-   - Poser : *« Que signifie le code d'alarme AL-01 et quelle procédure appliquer ? »* $\rightarrow$ vérifier la réponse, les citations (`Pxx-TABxx` / `Pxx-TEXT-xx`) et ouvrir le panneau des preuves + trace LangGraph.
-   - Poser : *« Un voyant orange suffit-il à lui seul pour établir un diagnostic sur la baie SAN-LAB 2000 ? »*.
+1. **Indexation du corpus** : lancer `python scripts/index_documents.py` (scanne `data/documents/**/*.pdf` récursivement — 29 textes juridiques) ou importer un PDF via l'interface. Observer les compteurs Qdrant et recliquer une seconde fois pour démontrer que la réindexation inutile est évitée (`SHA-256`).
+2. **Espace Question — Assistant documentaire** :
+   - Poser : *« Quelle est la durée du stage pour devenir notaire selon la loi n° 32-09 ? »* $\rightarrow$ vérifier la réponse, les citations (`Pxx-TABxx` / `Pxx-TEXT-xx`) et ouvrir le panneau des preuves + trace LangGraph.
+   - Poser : *« Quelle durée de conservation des documents prévoit la loi n° 43-05 ? »* (réponse attendue : dix ans).
    - Poser : *« Quel est l'historique des interventions de l'équipement SAN-LAB-2000 ? »* $\rightarrow$ routage automatique vers MCP `get_equipment_history()`.
    - Poser : *« Quels sont les tickets de maintenance ouverts actuellement ? »* $\rightarrow$ routage automatique vers MCP `get_open_tickets()`.
    - Poser : *« Préparer un ticket pour SAN-LAB-2000 : Alerte AL-04 capacité volume VOL-DB à 91 %, vérification tendance requise »* $\rightarrow$ vérifier que le système affiche un **récapitulatif** et **bloque toute écriture** en attendant votre clic sur **Confirmer**.
@@ -163,7 +163,8 @@ L'application active s'ouvre sur `http://localhost:8501`. Le prototype historiqu
 
 ## 5. Limites connues et honnêteté technique
 
-- Les données d'équipements (`SAN-LAB-2000`, `SAN-LAB-2001`), d'historique (`INC-104`..`INC-130`) et de tickets (`TKT-001`..) sont **fictives** et stockées localement dans `data/demo_maintenance/`.
+- Les données d'équipements (`SAN-LAB-2000`, `SAN-LAB-2001`), d'historique (`INC-104`..`INC-130`) et de tickets (`TKT-001`..) sont **fictives** et stockées localement dans `data/demo_maintenance/` — elles illustrent la couche agentique MCP, indépendante du corpus juridique.
+- Le corpus juridique (`data/documents/juridique_marocain/`) contient des textes officiels marocains en français et en arabe ; les PDF les plus anciens sont des scans BO dont la couche texte peut contenir des artefacts d'OCR.
 - La validation des citations vérifie structurellement que chaque couple `(id, page)` cité appartient aux preuves réellement transmises au LLM ; la vérification sémantique fine reste soumise à l'opérateur humain.
-- L'OCR sur images scannées (`pytesseract`) nécessite l'installation du binaire Windows **Tesseract-OCR** pour être actif (le manuel fourni possède déjà une couche texte native complète).
+- L'OCR sur images scannées (`pytesseract`) nécessite l'installation du binaire Windows **Tesseract-OCR** pour être actif sur les pages sans couche texte.
 - Sur CPU seul (16 Go RAM sans GPU), les questions texte et vision utilisent le même modèle `qwen3-vl:4b-instruct` sans `think`, ce qui évite le swap entre deux modèles Ollama. Une analyse vision explicite reste plus lente (typiquement plusieurs dizaines de secondes à quelques minutes selon la charge) ; une seule image maximum est alors envoyée par requête.

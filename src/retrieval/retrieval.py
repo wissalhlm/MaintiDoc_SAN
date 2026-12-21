@@ -16,8 +16,17 @@ from src.vectorstore.qdrant_store import QdrantStore
 
 logger = logging.getLogger(__name__)
 
-_DOMAIN_ID_RE = re.compile(r"\b(AL-0[0-4]|FIG-0[1-9]|INC-\d+|PROC-SAN-\d+|DIAG-FC-\d+|DISC-\d+|VOL-[A-Z0-9]+|SAN-LAB[- ]\d+)\b", re.IGNORECASE)
-_TABLE_QUERY_RE = re.compile(r"\b(tableau|voyant|alarme|code|champ|champs|index|sympt[oô]me|historique|r[oô]le)\b", re.IGNORECASE)
+_DOMAIN_ID_RE = re.compile(
+    r"\b(AL-0[0-4]|FIG-0[1-9]|INC-\d+|PROC-SAN-\d+|DIAG-FC-\d+|DISC-\d+|VOL-[A-Z0-9]+|SAN-LAB[- ]\d+|"
+    r"ART(?:ICLE)?[- ]?\d+|LOI[- ]?N?[°o]?\s?\d+[-–]\d+|DAHIR[- ]?N?[°o]?\s?\d|"
+    r"DEC(?:RET)?[- ]?N?[°o]?\s?\d|BO[- ]?\d{3,4})\b",
+    re.IGNORECASE,
+)
+_TABLE_QUERY_RE = re.compile(
+    r"\b(tableau|voyant|alarme|code|champ|champs|index|sympt[oô]me|historique|r[oô]le|"
+    r"article|loi|chapitre|titre|section|disposition|alin[eé]a|annexe)\b",
+    re.IGNORECASE,
+)
 _TOKEN_RE = re.compile(r"[a-z0-9àâäéèêëîïôöùûüç_-]{2,}", re.IGNORECASE)
 
 
@@ -25,13 +34,12 @@ VISUAL_HINTS = {
     "voyant": "warning indicator LED status front panel",
     "led": "LED indicator status front panel",
     "indicateur": "indicator status front panel",
-    "schéma": "diagram scheme SAN architecture",
-    "schema": "diagram scheme SAN architecture",
-    "figure": "diagram figure SAN",
-    "contrôleur": "controller module SAN",
-    "controleur": "controller module SAN",
-    "baie": "storage array front panel SAN",
-    "san": "SAN storage array diagram",
+    "schéma": "diagram scheme document",
+    "schema": "diagram scheme document",
+    "figure": "diagram figure document",
+    "organigramme": "organization chart diagram",
+    "tableau": "table chart document page",
+    "article": "legal article text document page",
 }
 
 
@@ -40,7 +48,7 @@ def default_visual_query(question: str) -> str:
     extras = [hint for key, hint in VISUAL_HINTS.items() if key in q]
     if extras:
         return " ".join(dict.fromkeys(extras))
-    return f"{question} SAN storage array diagram"
+    return f"{question} official document page"
 
 
 VISUAL_QUESTION_RE = re.compile(
@@ -90,7 +98,7 @@ def _load_cross_encoder(model_name_or_path: str, max_length: int):
 
 
 def _domain_features(query: str, candidate: SearchCandidate) -> tuple[float, float, float]:
-    """Calcule (recouvrement lexical, correspondance identifiants SAN, indice tableau)."""
+    """Calcule (recouvrement lexical, correspondance identifiants domaine, indice tableau)."""
     q_norm = normalize_text(query).lower()
     c_norm = normalize_text(candidate.content).lower()
     q_tokens = set(_TOKEN_RE.findall(q_norm))
