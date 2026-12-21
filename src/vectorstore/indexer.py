@@ -43,12 +43,22 @@ class DocumentIndexer:
         image_elements = [e for e in elements if e.type == ElementType.IMAGE]
         return text_elements, image_elements
 
+    def _metadata_unchanged(self, existing: DocumentRecord, incoming: DocumentRecord) -> bool:
+        return (
+            existing.sha256 == incoming.sha256
+            and existing.version == incoming.version
+            and existing.axe == incoming.axe
+            and existing.type_document == incoming.type_document
+            and sorted(existing.access_roles) == sorted(incoming.access_roles)
+            and sorted(existing.access_groups) == sorted(incoming.access_groups)
+        )
+
     def index_pdf_bytes(self, pdf_bytes: bytes, file_name: str) -> IndexResult:
         document, elements, stats = ingest_pdf(pdf_bytes, file_name, self.settings)
         existing = get_document(document.document_id, self.settings)
         existing_points = self.store.document_point_count(document.document_id) if existing else 0
 
-        if existing and existing.sha256 == document.sha256 and existing_points > 0:
+        if existing and self._metadata_unchanged(existing, document) and existing_points > 0:
             document.status = DocumentStatus.INDEXED
             document.updated_at = utc_now()
             register_document(document, self.settings)
@@ -99,10 +109,20 @@ class DocumentIndexer:
             raise VectorStoreError(f"Document inconnu : {document_id}")
         source = Path(document.source_path)
         if not source.is_absolute():
-            source = self.settings.data_dir / "raw" / source.name
+            candidate = self.settings.documents_dir / source
+            if candidate.exists():
+                source = candidate
+            else:
+                matches = list(self.settings.documents_dir.rglob(source.name))
+                source = matches[0] if matches else (self.settings.data_dir / "raw" / source.name)
         if not source.exists():
             raise VectorStoreError(f"Source PDF introuvable pour {document_id} : {source}")
-        return self.index_pdf_bytes(source.read_bytes(), source.name)
+        rel_name = (
+            str(source.relative_to(self.settings.documents_dir)).replace("\\", "/")
+            if self.settings.documents_dir in source.parents
+            else source.name
+        )
+        return self.index_pdf_bytes(source.read_bytes(), rel_name)
 
     def delete_document(self, document_id: str) -> int:
         deleted = self.store.delete_document(document_id)

@@ -55,6 +55,8 @@ class Settings:
     data_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "data")
     storage_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "storage")
     documents_dir: Path = field(default_factory=lambda: Path(_env("MAINTIDOC_DOCUMENTS_DIR", "") or (PROJECT_ROOT / "data" / "documents")))
+    domain_config_path: Path = field(default_factory=lambda: Path(_env("MAINTIDOC_DOMAIN_CONFIG_PATH", "") or (PROJECT_ROOT / "config" / "domain.yaml")))
+    corpus_csv_path: Path = field(default_factory=lambda: Path(_env("MAINTIDOC_CORPUS_CSV_PATH", "") or (PROJECT_ROOT / "data" / "corpus.csv")))
     processed_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "storage" / "processed")
     images_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "storage" / "images")
     qdrant_path: Path = field(default_factory=lambda: Path(_env("MAINTIDOC_QDRANT_PATH", str(PROJECT_ROOT / "storage" / "qdrant"))))
@@ -155,6 +157,7 @@ class Settings:
     auth_enabled: bool = field(default_factory=lambda: _env_bool("MAINTIDOC_AUTH_ENABLED", True))
     session_ttl_minutes: int = field(default_factory=lambda: _env_int("MAINTIDOC_SESSION_TTL_MINUTES", 480))
     default_document_access_roles: list[str] = field(default_factory=lambda: ["admin", "technician"])
+    approval_hmac_secret: str = field(default_factory=lambda: _env("MAINTIDOC_APPROVAL_HMAC_SECRET", ""))
 
     # MCP agentique
     mcp_max_tool_calls: int = field(default_factory=lambda: _env_int("MAINTIDOC_MCP_MAX_TOOL_CALLS", 3))

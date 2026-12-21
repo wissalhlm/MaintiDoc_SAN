@@ -1,0 +1,27 @@
+document_id,titre,source,axe,type_document,marque,langue,version,droits,groupe_acces
+AUTO-ECL-001,Phares au xénon - Fonctionnement et post-équipement,automobile/Phares au xénon - Fonctionnement et post-équipement _ HELLA.pdf,eclairage,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-ECL-002,Projecteurs LED - Fonctionnement & réglage,automobile/Projecteurs LED - Fonctionnement & réglage _ HELLA.pdf,eclairage,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-ECL-003,Réglage et remplacement des projecteurs LED,automobile/Réglage et remplacement des projecteurs LED _ HELLA.pdf,eclairage,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-ECL-004,Systèmes d'éclairage pour véhicules,automobile/systemes-d-eclairage-pour-vehicules.pdf,eclairage,guide_technique,TCS,fr,,,technicien;chef_atelier
+AUTO-ECL-005,Ballast pour projecteurs au xénon - 5DV 007,automobile/ti_fr_lighting_xenon_vorschaltgeraet.pdf,eclairage,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-CAP-001,Capteur ABS vitesse de roue - Contrôle et dépannage,automobile/Capteur ABS vitesse de roue - Contrôle et dépannage _ HELLA.pdf,capteurs,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-CAP-002,"Sonde lambda - Contrôle, dépannage et remplacement","automobile/Sonde lambda - Contrôle, dépannage et remplacement _ HELLA.pdf",capteurs,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-CLM-001,"Climatisation de véhicule : fonctionnement, contrôle, réparation","automobile/Climatisation de véhicule _ fonctionnement, contrôle, réparation _ HELLA.pdf",climatisation,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-CLM-002,"Compresseur de climatisation - Diagnostic, dépannage","automobile/Compresseur de climatisation - Diagnostic, dépannage _ HELLA.pdf",climatisation,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-ECH-001,"Post-traitement des gaz d'échappement : structure, fonctionnement et diagnostic","automobile/Post-traitement des gaz d'échappement _ Structure, fonctionnement et diagnostic _ HELLA.pdf",echappement,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-ECH-002,Structure et éléments d'un système d'échappement,automobile/Structure et éléments d'un système d'échappement _ HELLA.pdf,echappement,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-SCH-HDI-001,Schéma faisceau moteur HDI avec gestion clim (réf. 00.17.006),automobile/moteur HDI avec gestion clim 00.40.028-00.17.006 2eme Version (boite a fusibles integree sur le faisceau moteur).pdf,electricite,schema,SIDILEC,fr,,,technicien;chef_atelier
+AUTO-REF-001,Contrôle du système de refroidissement - Dépannage & diagnostic,automobile/Contrôle du système de refroidissement - Dépannage & diagnostic _ HELLA.pdf,refroidissement,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-REF-002,Refroidissement moteur - Structure & fonctionnement,automobile/Refroidissement moteur - Structure & fonctionnement _ HELLA.pdf,refroidissement,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-REF-003,Rinçage & purge du système de refroidissement - Instructions,automobile/Rinçage & purge du système de refroidissement - Instructions _ HELLA.pdf,refroidissement,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-FRN-001,Remplacer les disques de frein et les étriers de frein,automobile/Remplacer les disques de frein et les étriers de frein _ HELLA.pdf,freinage,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-HS-001,Stations de charge climatisation R-134a et R-1234yf (ACS),_hors_sujet/acs_r134_r1234_gamme_1987fpa315_2019-03.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
+AUTO-HS-002,Brochure capteurs et sondes Bosch,_hors_sujet/bosch_brochure_capteurs_et_sondes_fr.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
+AUTO-HS-003,Brochure filtres d'habitacle Bosch,_hors_sujet/bosch_brochure_filtre_habitacle_fr.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
+AUTO-HS-004,Brochure Bosch eXchange 2021,_hors_sujet/bosch_brochurebx_fr_2021.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
+AUTO-HS-005,Brochure banc d'essai DCI 200,_hors_sujet/brochure_dci_200_fr.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
+AUTO-HS-006,Brochure gestion thermique,_hors_sujet/brochure_gestion_thermique.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
+AUTO-HS-007,Brochure pièces de rechange diesel Bosch,_hors_sujet/brochure_rechange_diesel_fr_hd.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
+AUTO-HS-008,Brochure relais Bosch,_hors_sujet/brochure_relais.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
+AUTO-HS-009,Fiche produit outillage injecteurs BTG 5120,_hors_sujet/factsheet_btg_5120_fr_89449.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
+AUTO-HS-010,Brochure Bosch eXchange démarreurs et alternateurs,_hors_sujet/rm_bx_brosch_re_fr_cd2016_85599.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier

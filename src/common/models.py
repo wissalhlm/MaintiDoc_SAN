@@ -69,11 +69,17 @@ class DocumentRecord(BaseModel):
     page_count: int = 0
     status: DocumentStatus = DocumentStatus.PENDING
     access_roles: list[str] = Field(default_factory=list)
+    access_groups: list[str] = Field(default_factory=list)
+    axe: str = "autre"
+    type_document: str = "guide_technique"
+    marque: str = ""
+    langue: str = "fr"
+    version: str = ""
     metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
-    @field_validator("access_roles", mode="before")
+    @field_validator("access_roles", "access_groups", mode="before")
     @classmethod
     def _lower_roles(cls, value):
         if value is None:
@@ -102,6 +108,10 @@ class ElementRecord(BaseModel):
     ocr_engine: Optional[str] = None
     ocr_confidence: Optional[float] = None
     document_sha256: str = ""
+    version: str = ""
+    axe: str = "autre"
+    type_document: str = "guide_technique"
+    access_groups: list[str] = Field(default_factory=list)
     provenance: dict[str, Any] = Field(default_factory=dict)
 
     @property
@@ -145,6 +155,10 @@ class SearchCandidate(BaseModel):
     image_relpath: Optional[str] = None
     figure_id: Optional[str] = None
     document_sha256: str = ""
+    version: str = ""
+    axe: str = "autre"
+    type_document: str = "guide_technique"
+    access_groups: list[str] = Field(default_factory=list)
     text_rank: Optional[int] = None
     image_rank: Optional[int] = None
     text_score: Optional[float] = None

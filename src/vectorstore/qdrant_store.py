@@ -133,13 +133,24 @@ class QdrantStore:
     def _document_sha_filter(self, document_sha256: str) -> Filter:
         return Filter(must=[FieldCondition(key="document_sha256", match=MatchValue(value=document_sha256))])
 
-    def _access_filter(self, roles: Sequence[str] | None) -> Filter | None:
+    def _access_filter(
+        self,
+        roles: Sequence[str] | None,
+        axes: Sequence[str] | None = None,
+        type_documents: Sequence[str] | None = None,
+    ) -> Filter | None:
+        must: list[FieldCondition] = []
         # None = administrateur (pas de filtre). Liste vide = refus total (fail-closed).
-        if roles is None:
-            return None
-        if not roles:
-            return Filter(must=[FieldCondition(key="access_roles", match=MatchValue(value="__maintidoc_no_access__"))])
-        return Filter(must=[FieldCondition(key="access_roles", match=MatchAny(any=[str(r).lower() for r in roles]))])
+        if roles is not None:
+            if not roles:
+                must.append(FieldCondition(key="access_roles", match=MatchValue(value="__maintidoc_no_access__")))
+            else:
+                must.append(FieldCondition(key="access_roles", match=MatchAny(any=[str(r).lower() for r in roles])))
+        if axes:
+            must.append(FieldCondition(key="axe", match=MatchAny(any=[str(a).lower() for a in axes])))
+        if type_documents:
+            must.append(FieldCondition(key="type_document", match=MatchAny(any=[str(t).lower() for t in type_documents])))
+        return Filter(must=must) if must else None
 
     @staticmethod
     def _element_is_image(element: Any) -> bool:
@@ -173,6 +184,12 @@ class QdrantStore:
             "type": self._element_type_value(element),
             "content": str(getattr(element, "content", payload.get("content", "")) or "")[:4000],
             "document_sha256": str(getattr(document, "sha256", getattr(element, "document_sha256", "")) or ""),
+            "version": str(getattr(document, "version", getattr(element, "version", "")) or ""),
+            "axe": str(getattr(document, "axe", getattr(element, "axe", "autre")) or "autre"),
+            "type_document": str(getattr(document, "type_document", getattr(element, "type_document", "guide_technique")) or "guide_technique"),
+            "marque": str(getattr(document, "marque", payload.get("marque", "")) or ""),
+            "langue": str(getattr(document, "langue", payload.get("langue", "fr")) or "fr"),
+            "access_groups": list(getattr(document, "access_groups", getattr(element, "access_groups", [])) or []),
             "access_roles": list(getattr(document, "access_roles", []) or []),
             "provenance": getattr(element, "provenance", {}) or {},
             "indexed_at": datetime.now(timezone.utc).isoformat(),
@@ -272,11 +289,13 @@ class QdrantStore:
         return counts
 
     def search(self, collection: str, vector: Sequence[float], limit: int,
-               roles: Sequence[str] | None = None) -> list[dict[str, Any]]:
+               roles: Sequence[str] | None = None,
+               axes: Sequence[str] | None = None,
+               type_documents: Sequence[str] | None = None) -> list[dict[str, Any]]:
         # Fail-closed : une liste de rôles explicitement vide ne doit rien retourner.
         if roles is not None and not roles:
             return []
-        query_filter = self._access_filter(roles)
+        query_filter = self._access_filter(roles, axes=axes, type_documents=type_documents)
         res = self.client.query_points(
             collection_name=collection,
             query=[float(x) for x in vector],
@@ -309,7 +328,8 @@ class QdrantStore:
         return deleted
 
     def set_access_roles(self, document_id: str, roles: Sequence[str]) -> int:
-        clean_roles = sorted({str(r).lower() for r in roles if str(r).lower() in {"admin", "technician"}})
+        allowed = {"admin", "technician", "technicien", "chef_atelier", "reader", "lecteur"}
+        clean_roles = sorted({str(r).lower() for r in roles if str(r).lower() in allowed})
         updated = 0
         for collection in (self.text_collection, self.image_collection):
             offset = None

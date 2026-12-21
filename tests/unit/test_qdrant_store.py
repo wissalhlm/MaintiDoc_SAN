@@ -5,7 +5,8 @@ from src.vectorstore.qdrant_store import QdrantStore
 def _document():
     return DocumentRecord(document_id="DOC-qtest", file_name="q.pdf", sha256="q" * 64,
                           source_path="q.pdf", page_count=1, status=DocumentStatus.INDEXED,
-                          access_roles=["admin", "technician", "reader"])
+                          access_roles=["admin", "technician", "reader"],
+                          axe="capteurs", type_document="guide_technique", version="1.0")
 
 
 def _element(eid, page=1, etype=ElementType.TEXT, content="contenu"):
@@ -26,6 +27,11 @@ def test_qdrant_upsert_search_delete(tmp_settings):
 
     hits = store.search(tmp_settings.text_collection, [1.0, 0.0, 0.0, 0.0], limit=3, roles=["technician"])
     assert hits and hits[0]["payload"]["evidence_id"] == "p01-text"
+    assert hits[0]["payload"]["axe"] == "capteurs"
+    assert hits[0]["payload"]["type_document"] == "guide_technique"
+    assert hits[0]["payload"]["version"] == "1.0"
+    assert store.search(tmp_settings.text_collection, [1.0, 0.0, 0.0, 0.0], limit=3, roles=["technician"], axes=["capteurs"])
+    assert store.search(tmp_settings.text_collection, [1.0, 0.0, 0.0, 0.0], limit=3, roles=["technician"], axes=["eclairage"]) == []
     img_hits = store.search(tmp_settings.image_collection, [0.0, 1.0, 0.0], limit=3, roles=["reader"])
     assert img_hits and img_hits[0]["payload"]["type"] == "image"
 
