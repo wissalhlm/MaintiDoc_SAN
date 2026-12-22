@@ -802,6 +802,17 @@ def get_runtime() -> Any:
     return AgentRuntime(settings)
 
 
+def _mcp_client_for(user: AuthenticatedUser):
+    """Client MCP avec l'identité/rôles réels de l'utilisateur (RBAC serveur)."""
+    from src.mcp.client import MaintiDocMCPClient
+    return MaintiDocMCPClient(
+        user_id=user.username,
+        roles=[user.role.value] if getattr(user, "role", None) else ["technicien"],
+        db_path=Path(settings.mcp_data_dir) / "maintidoc_demo.db",
+        secret=getattr(settings, "approval_hmac_secret", "") or None,
+    )
+
+
 def _default_user() -> AuthenticatedUser:
     return AuthenticatedUser(
         username="local",
@@ -1436,7 +1447,7 @@ def _tickets_page(user: AuthenticatedUser) -> None:
                             # (jeton HMAC lié à l'utilisateur approbateur et au contenu exact).
                             vehicle_id = ticket.get("equipment_id") or ticket.get("vehicle_id")
                             idem_key = ticket.get("idempotency_key") or f"ui-{ticket_id}"
-                            mcp_client = get_runtime().mcp_client
+                            mcp_client = _mcp_client_for(user)
                             created = mcp_client.create_repair_order_approved(
                                 vehicle_id=vehicle_id,
                                 title=ticket.get("title", ""),
@@ -1466,7 +1477,7 @@ def _tickets_page(user: AuthenticatedUser) -> None:
     with tab_all:
         # Ordres de réparation ouverts — source de vérité : serveur MCP / SQLite fictive.
         try:
-            orders_res = get_runtime().mcp_client.get_open_repair_orders()
+            orders_res = _mcp_client_for(user).get_open_repair_orders()
             open_orders = orders_res.get("orders") or orders_res.get("tickets") or []
         except Exception:
             open_orders = []
@@ -1505,16 +1516,10 @@ def _mcp_page(user: AuthenticatedUser) -> None:
         st.error("Permission insuffisante.")
         return
 
-    from src.mcp.client import MaintiDocMCPClient
-
-    rt = get_runtime()
-    client = MaintiDocMCPClient(
-        user_id=user.username,
-        roles=[user.role.value] if getattr(user, "role", None) else ["technicien"],
-        db_path=Path(settings.mcp_data_dir) / "maintidoc_demo.db",
-        secret=getattr(settings, "approval_hmac_secret", "") or None,
-    )
-    equipment_ids = [v["vehicle_id"] for v in rt.demo_db.list_vehicles()]
+    client = _mcp_client_for(user)
+    from src.mcp.demo_db import DemoDB
+    db_path = Path(settings.mcp_data_dir) / "maintidoc_demo.db"
+    equipment_ids = [v["vehicle_id"] for v in DemoDB(db_path).list_vehicles()]
 
     c_sel, c_info = st.columns([1.3, 1])
     with c_sel:
