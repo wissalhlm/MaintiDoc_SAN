@@ -507,7 +507,22 @@ def verify_answer(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
     invalid_count = len(answer.citations) - len(valid_citations)
     if invalid_count:
         answer.uncertainties.append(f"{invalid_count} citation(s) invalide(s) écartée(s) lors de la vérification.")
-    answer.citations = valid_citations
+
+    # Validation sémantique : le passage cité doit soutenir l'affirmation.
+    if valid_citations and enum_value(answer.status) == AnswerStatus.ANSWERED.value:
+        from src.retrieval.citation_validation import validate_citation_support
+        report = validate_citation_support(
+            state.get("question") or "", answer.answer or "",
+            valid_citations, selected, runtime.settings,
+        )
+        if report.dropped:
+            answer.uncertainties.append(
+                f"Validation sémantique des citations : {len(report.kept)}/{report.checked} "
+                f"confirmée(s) (seuil {report.threshold}) ; "
+                f"{len(report.dropped)} retirée(s) faute de soutien suffisant."
+            )
+        answer.citations = report.kept
+        valid_citations = report.kept
     if enum_value(answer.status) == AnswerStatus.INSUFFICIENT_EVIDENCE.value and valid_citations:
         text = (answer.answer or "").strip()
         if len(text) >= 30 and not text.lower().startswith(("aucune", "je ne", "insufficient")):

@@ -902,10 +902,13 @@ def _show_answer(result: dict[str, Any]) -> None:
                 st.markdown(f"- {item}")
 
     # Citations : ne montrer que celles dont la preuve est visible pour le rôle.
-    visible_refs = {c.ref for c in _visible_evidence(result)}
+    visible_evidence = _visible_evidence(result)
+    visible_refs = {c.ref for c in visible_evidence}
+    evidence_by_ref = {c.ref: c for c in visible_evidence}
     visible_citations = [c for c in answer.citations if c.ref in visible_refs]
     if visible_citations:
         _section("Citations sources")
+        doc_paths = _document_source_paths()
         cols = st.columns(min(len(visible_citations), 3))
         for i, citation in enumerate(visible_citations):
             with cols[i % len(cols)]:
@@ -918,6 +921,17 @@ def _show_answer(result: dict[str, Any]) -> None:
                     '</div>',
                     unsafe_allow_html=True,
                 )
+                # Lien cliquable vers la page du PDF source.
+                pdf_path = doc_paths.get(citation.document_id)
+                if pdf_path:
+                    url = pdf_path.as_uri() + f"#page={citation.page}"
+                    st.link_button("📄 Ouvrir la source", url, use_container_width=True)
+                # Figure / tuile : afficher l'image citée si disponible.
+                cand = evidence_by_ref.get(citation.ref)
+                if cand is not None and enum_value(cand.type) == "image":
+                    img_path = _candidate_path(cand)
+                    if img_path and img_path.exists():
+                        st.image(str(img_path), caption=cand.figure_id or citation.element_id)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -926,6 +940,27 @@ def _show_answer(result: dict[str, Any]) -> None:
 
 def _candidate_path(candidate: Any) -> Path | None:
     return resolve_asset_path(candidate.image_path or candidate.image_relpath, settings.storage_dir)
+
+
+def _document_source_paths() -> dict[str, Path]:
+    """document_id -> chemin du PDF source (cache session)."""
+    cache = st.session_state.get("_doc_source_paths")
+    if cache is None:
+        cache = {}
+        try:
+            from src.ingestion.metadata_manager import list_documents
+            for doc in list_documents(settings):
+                src = getattr(doc, "source_path", "") or ""
+                if not src:
+                    continue
+                p = Path(src)
+                if not p.is_absolute():
+                    p = settings.documents_dir / p
+                cache[doc.document_id] = p
+        except Exception:
+            cache = {}
+        st.session_state["_doc_source_paths"] = cache
+    return cache
 
 
 def _visible_evidence(result: dict[str, Any]) -> list[Any]:

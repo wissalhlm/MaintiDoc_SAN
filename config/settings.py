@@ -121,6 +121,7 @@ class Settings:
     rerank_top_k: int = field(default_factory=lambda: _env_int("MAINTIDOC_RERANK_TOP_K", 20))
     rerank_max_chars: int = field(default_factory=lambda: _env_int("MAINTIDOC_RERANK_MAX_CHARS", 800))
     rerank_max_length: int = field(default_factory=lambda: _env_int("MAINTIDOC_RERANK_MAX_LENGTH", 256))
+    citation_support_threshold: float = field(default_factory=lambda: _env_float("MAINTIDOC_CITATION_SUPPORT_THRESHOLD", 0.35))
     reranker_calibration_path: Path = field(default_factory=lambda: Path(_env("MAINTIDOC_RERANKER_CALIBRATION_PATH", str(PROJECT_ROOT / "storage" / "models" / "reranker_calibration.json"))))
     adapted_reranker_dir: Path = field(default_factory=lambda: Path(_env("MAINTIDOC_ADAPTED_RERANKER_DIR", str(PROJECT_ROOT / "storage" / "models" / "reranker_san"))))
     retrieval_cache_size: int = field(default_factory=lambda: _env_int("MAINTIDOC_RETRIEVAL_CACHE_SIZE", 64))
