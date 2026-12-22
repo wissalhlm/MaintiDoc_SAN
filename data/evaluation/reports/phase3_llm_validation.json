@@ -1,0 +1,72 @@
+[
+  {
+    "axe": "eclairage",
+    "question": "Quelles précautions de sécurité faut-il respecter avant d'intervenir sur un ballast de phare au xénon ?",
+    "status": "answered",
+    "intent": "manual_question",
+    "elapsed_s": 52.2,
+    "n_citations": 2,
+    "n_citation_checks": 2,
+    "n_valid_citations": 2,
+    "answer_excerpt": "Respecter les précautions de sécurité avant d'intervenir sur un ballast de phare au xénon inclut : ne pas manipuler le ballast sous tension, vérifier l'alimentation en tension et mise à la masse (minimum 9 V), et ne pas négliger les circuits de sécurité intégrés. Les tentatives d'amorçage audibles peuvent indiquer un fonctionnement normal ou une défaillance, mais ne remplacent pas les vérification",
+    "sources": [
+      "None"
+    ]
+  },
+  {
+    "axe": "capteurs",
+    "question": "Comment contrôler le fonctionnement d'une sonde lambda ?",
+    "status": "answered",
+    "intent": "manual_question",
+    "elapsed_s": 30.0,
+    "n_citations": 3,
+    "n_citation_checks": 3,
+    "n_valid_citations": 3,
+    "answer_excerpt": "Utiliser un multimètre à valeur ohmique élevée (numérique ou analogique) en parallèle au câble du signal de la sonde lambda, réglé sur 1 ou 2 V. Après démarrage, la tension affichée doit être entre 0,4 – 0,6 V (tension de référence). Une fois la température de service atteinte, la tension alterne. Pour une précision optimale, maintenir le moteur à 2 500 tours. L'oscilloscope est également adapté, ",
+    "sources": [
+      "None"
+    ]
+  },
+  {
+    "axe": "climatisation",
+    "question": "Quels sont les symptômes d'un compresseur de climatisation défectueux ?",
+    "status": "answered",
+    "intent": "manual_question",
+    "elapsed_s": 32.6,
+    "n_citations": 1,
+    "n_citation_checks": 1,
+    "n_valid_citations": 1,
+    "answer_excerpt": "Un compresseur de climatisation défectueux se manifeste par une fuite, des bruits parasites, une capacité de refroidissement insuffisante ou absente, et un code de défaut dans le calculateur de la climatisation ou le calculateur moteur/central.",
+    "sources": [
+      "None"
+    ]
+  },
+  {
+    "axe": "echappement",
+    "question": "Quel est le rôle du FAP et des systèmes de post-traitement sur un véhicule diesel ?",
+    "status": "answered",
+    "intent": "manual_question",
+    "elapsed_s": 40.5,
+    "n_citations": 2,
+    "n_citation_checks": 2,
+    "n_valid_citations": 2,
+    "answer_excerpt": "Le FAP (Filtre à particules) et les systèmes de post-traitement sur un véhicule diesel sont conçus pour réduire les émissions de particules fines de suie en brûlant les particules dans le filtre à particules, via des processus de régénération passive, active ou forcée, et pour transformer les polluants en gaz inoffensifs grâce à des catalyseurs comme le catalyseur d'oxydation ou le catalyseur SCR.",
+    "sources": [
+      "None"
+    ]
+  },
+  {
+    "axe": "schema",
+    "question": "À quoi correspond le schéma du faisceau moteur HDI et comment le lire ?",
+    "status": "answered",
+    "intent": "manual_question",
+    "elapsed_s": 31.4,
+    "n_citations": 2,
+    "n_citation_checks": 2,
+    "n_valid_citations": 2,
+    "answer_excerpt": "Le schéma du faisceau moteur HDI représente les connexions électriques et les composants du faisceau, incluant les clips, les condensateurs et les types de connexion spécifiques. Pour le lire, identifiez les références comme 01 01 PC 1 Clips 02 PC 82810 2 voie, les types de connexion (ex. : COSSE en T + M8-), et les références de composants (ex. : Réf:26032, Réf:18).",
+    "sources": [
+      "None"
+    ]
+  }
+]

@@ -6,7 +6,7 @@ from src.mcp.ticket_tools import CreateTicketInput, prepare_ticket
 
 
 def test_ticket_requires_equipment_and_idempotency(tmp_settings):
-    payload = CreateTicketInput(equipment_id="SAN-LAB-2000", title="Test ticket",
+    payload = CreateTicketInput(equipment_id="VEH-2000", title="Test ticket",
                                 description="Description suffisamment longue", priority="high",
                                 idempotency_key="key-1")
     first = prepare_ticket(payload, created_by="test", settings=tmp_settings)
@@ -19,7 +19,7 @@ def test_ticket_requires_equipment_and_idempotency(tmp_settings):
 
 def test_ticket_approval_flow(tmp_settings):
     manager = ApprovalManager(tmp_settings)
-    ticket = prepare_ticket(CreateTicketInput(equipment_id="SAN-LAB-2000", title="Approve me",
+    ticket = prepare_ticket(CreateTicketInput(equipment_id="VEH-2000", title="Approve me",
                                               description="Description suffisamment longue",
                                               idempotency_key="key-2"), created_by="test", settings=tmp_settings)
     approved = manager.approve(ticket["ticket_id"], actor="admin", actor_role="admin")
@@ -31,7 +31,7 @@ def test_ticket_approval_flow(tmp_settings):
 
 def test_ticket_approval_requires_admin_role(tmp_settings):
     manager = ApprovalManager(tmp_settings)
-    ticket = prepare_ticket(CreateTicketInput(equipment_id="SAN-LAB-2000", title="Tech cannot approve",
+    ticket = prepare_ticket(CreateTicketInput(equipment_id="VEH-2000", title="Tech cannot approve",
                                               description="Description suffisamment longue",
                                               idempotency_key="key-tech"), created_by="test", settings=tmp_settings)
     with pytest.raises(SecurityError):

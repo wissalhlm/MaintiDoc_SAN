@@ -1,77 +1,134 @@
-"""Tests Étape 2 : Recherche hybride texte + visuel, fusion RRF, reranking et citations."""
+"""Tests Étape 2 : Recherche hybride texte + visuel, RRF, filtrage axe, pénalité catalogue et citations."""
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import patch
 
-from config.settings import Settings
-from src.embeddings.text_embedder import HashingTextEmbedder
-from src.embeddings.visual_embedder import FallbackVisualEmbedder
-from src.retrieval.citations import filter_valid_citations, validate_citations
-from src.retrieval.hybrid_search import HybridSearcher, build_context, fuse_rrf
-from src.retrieval.reranker import LexicalReranker
-from src.services.indexing_service import IndexingService
-from src.vectorstore.qdrant_store import QdrantStore
-
-LEGAL_PDF = (
-    Path(__file__).resolve().parent.parent / "data" / "documents" / "juridique_marocain"
-    / "02_notariat" / "loi-32-09-BO-6062-Fr.pdf"
+from src.common.models import ElementType, SearchCandidate
+from src.llm.response_generator import normalize_citations
+from src.retrieval.retrieval import (
+    Reranker,
+    Retriever,
+    detect_axes,
+    is_diagnostic_query,
+    rrf_pages,
 )
+from src.vectorstore.indexer import DocumentIndexer
+
+AUTO_DIR = Path(__file__).resolve().parent.parent / "data" / "documents" / "automobile"
+LAMBDA_PDF = AUTO_DIR / "Sonde lambda - Contrôle, dépannage et remplacement _ HELLA.pdf"
+XENON_PDF = AUTO_DIR / "Phares au xénon - Fonctionnement et post-équipement _ HELLA.pdf"
 
 
-def test_rrf_fusion_prioritizes_multimodal_pages():
-    text_hits = [
-        {"payload": {"page": 4, "element_id": "P04-TAB01"}, "score": 0.8},
-        {"payload": {"page": 3, "element_id": "P03-TEXT-01"}, "score": 0.7},
+class _TinyTextImageEmbeddings:
+    def encode_texts(self, texts):
+        vecs = []
+        for t in texts:
+            low = (t or "").lower()
+            vecs.append([
+                float(any(w in low for w in ("lambda", "sonde", "oxygène", "oxygene"))) + 0.05,
+                float(any(w in low for w in ("xénon", "xenon", "ballast", "phare"))) + 0.05,
+                float(any(w in low for w in ("compresseur", "climatisation", "clim"))) + 0.05,
+                float(any(w in low for w in ("échappement", "echappement", "catalyseur", "fap"))) + 0.05,
+            ])
+        return vecs
+
+    def encode_image_paths(self, paths):
+        return [[0.2, 0.7, 0.1] for _ in paths]
+
+    def encode_visual_query(self, query):
+        return [0.2, 0.7, 0.1]
+
+    def unload_text_model(self):
+        pass
+
+    def unload_image_model(self):
+        pass
+
+    def unload_all(self):
+        pass
+
+
+def test_detect_axes_and_diagnostic_query():
+    assert "capteurs" in detect_axes("Comment tester une sonde lambda défectueuse ?")
+    assert "eclairage" in detect_axes("Précautions sur un ballast de phare au xénon")
+    assert "climatisation" in detect_axes("Symptômes d'un compresseur de climatisation HS")
+    assert "echappement" in detect_axes("Rôle du FAP et du post-traitement des gaz d'échappement")
+    assert "electricite" in detect_axes("Où est le connecteur calculateur sur le faisceau HDI ?")
+    assert is_diagnostic_query("Diagnostic panne sonde lambda")
+    assert not is_diagnostic_query("Bonjour")
+
+
+def test_rrf_pages_prioritizes_multimodal_pages():
+    text_cands = [
+        SearchCandidate(evidence_id="p04-text", document_id="AUTO-ECL-001", page=4, type=ElementType.TEXT, content="a", text_rank=1),
+        SearchCandidate(evidence_id="p03-text", document_id="AUTO-ECL-001", page=3, type=ElementType.TEXT, content="b", text_rank=2),
     ]
-    visual_hits = [
-        {"payload": {"page": 3, "element_id": "P03-IMG01"}, "score": 0.6},
-        {"payload": {"page": 2, "element_id": "P02-IMG01"}, "score": 0.5},
+    img_cands = [
+        SearchCandidate(evidence_id="p03-img-01", document_id="AUTO-ECL-001", page=3, type=ElementType.IMAGE, content="img", image_rank=1),
+        SearchCandidate(evidence_id="p02-img-01", document_id="AUTO-ECL-001", page=2, type=ElementType.IMAGE, content="img", image_rank=2),
     ]
-    fused = fuse_rrf(text_hits, visual_hits, k=60)
-    # Page 3 est présente dans texte ET visuel -> doit arriver en tête
+    fused = rrf_pages(text_cands, img_cands, k=60)
     assert fused[0]["page"] == 3
-    assert set(fused[0]["sources"]) == {"texte", "visuel"}
+    assert set(fused[0]["sources"]) == {"text", "image"}
 
 
-def test_hybrid_search_reranking_and_citation_validation(tmp_path: Path):
-    settings = Settings(
-        project_root=tmp_path,
-        documents_dir=tmp_path / "documents",
-        processed_dir=tmp_path / "processed",
-        qdrant_path=tmp_path / "qdrant",
-        demo_db_dir=tmp_path / "demo_maintenance",
+def test_reranker_penalizes_catalogue_commercial_for_diagnostic(tmp_settings, monkeypatch):
+    class FakeCE:
+        def predict(self, pairs, show_progress_bar=False):
+            # La brochure commerciale reçoit volontairement un score brut légèrement supérieur.
+            return [2.2, 2.0]
+
+    reranker = Reranker(tmp_settings)
+    monkeypatch.setattr(reranker, "_load", lambda: FakeCE())
+
+    catalogue = SearchCandidate(
+        evidence_id="p01-text",
+        document_id="AUTO-HS-002",
+        page=1,
+        type=ElementType.TEXT,
+        content="Catalogue commercial capteurs et sondes Bosch.",
+        axe="capteurs",
+        type_document="catalogue_commercial",
+        text_score=0.75,
     )
-    settings.ensure_dirs()
-    t_emb = HashingTextEmbedder(dim=384)
-    v_emb = FallbackVisualEmbedder()
-    store = QdrantStore(path=settings.qdrant_path)
-    svc = IndexingService(settings, store, t_emb, v_emb)
-    svc.index_pdf(LEGAL_PDF, document_id="JUR-LOI-3209")
+    guide = SearchCandidate(
+        evidence_id="p04-text",
+        document_id="AUTO-CAP-002",
+        page=4,
+        type=ElementType.TEXT,
+        content="Contrôle et diagnostic de la sonde lambda à l'oscilloscope.",
+        axe="capteurs",
+        type_document="guide_technique",
+        text_score=0.74,
+    )
+    ranked = reranker.rerank("Diagnostic panne sonde lambda", [catalogue, guide])
+    assert ranked[0].document_id == "AUTO-CAP-002"
+    assert ranked[0].rerank_score > ranked[1].rerank_score
 
-    elements = svc.load_all_cached_elements()
-    searcher = HybridSearcher(store, t_emb, v_emb, top_k_text=8, top_k_visual=6, rrf_k=60)
-    res = searcher.search("Quelle est la durée du stage pour devenir notaire selon la loi 32-09 ?")
-    assert len(res["text_hits"]) > 0
-    assert len(res["visual_hits"]) > 0
-    assert len(res["pages"]) > 0
 
-    evidence, imgs = build_context(res["pages"][:3], elements, max_images=1)
-    reranked = LexicalReranker().rerank("durée du stage notaire loi 32-09", evidence)
-    assert len(reranked) > 0
-    # Le premier élément textuel après rerank doit concerner le stage/la profession de notaire
-    assert any("stage" in ev["content"].lower() or "notaire" in ev["content"].lower() for ev in reranked[:3])
+def test_active_hybrid_search_axis_filter_and_citations(tmp_settings):
+    emb = _TinyTextImageEmbeddings()
+    with patch("src.vectorstore.indexer.EmbeddingService", return_value=emb), \
+         patch("src.retrieval.retrieval.EmbeddingService", return_value=emb):
+        indexer = DocumentIndexer(tmp_settings)
+        indexer.index_pdf_bytes(LAMBDA_PDF.read_bytes(), f"automobile/{LAMBDA_PDF.name}")
+        indexer.index_pdf_bytes(XENON_PDF.read_bytes(), f"automobile/{XENON_PDF.name}")
+        indexer.store.close()
 
-    # Validation des citations : 1 vraie citation + 1 citation inventée
-    real_ev = reranked[0]
-    candidate_citations = [
-        {"id": real_ev["id"], "page": real_ev["page"]},
-        {"id": "P99-FAKE-01", "page": 99},
-    ]
-    checks = validate_citations(candidate_citations, reranked)
-    assert checks[0]["valid"] is True
-    assert checks[1]["valid"] is False
-    filtered = filter_valid_citations(candidate_citations, reranked)
-    assert len(filtered) == 1
-    assert filtered[0]["id"] == real_ev["id"]
+        retriever = Retriever(tmp_settings)
+        retriever.reranker._model = None
+        tmp_settings.rerank_enabled = False
+        res = retriever.hybrid_search("Contrôle et panne de la sonde lambda", roles=["technician"])
+        assert "capteurs" in res.detected_axes
+        assert res.is_diagnostic is True
+        assert res.selected
+        assert all(c.document_id == "AUTO-CAP-002" and c.axe == "capteurs" for c in res.selected)
 
-    store.close()
+        # Validation stricte des citations (vraie ref + ref inventée)
+        first = res.selected[0]
+        real_ref = f"{first.document_id}:p{first.page}:{first.evidence_id}"
+        valid, invalid = normalize_citations([real_ref, "AUTO-FAKE-999:p99:p99-text"], res.selected)
+        assert len(valid) == 1 and valid[0].ref == real_ref
+        assert invalid == ["AUTO-FAKE-999:p99:p99-text"]
+        retriever.store.close()

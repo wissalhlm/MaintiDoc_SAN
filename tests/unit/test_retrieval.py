@@ -4,10 +4,11 @@ from src.retrieval.retrieval import Retriever, question_needs_visual
 
 
 def test_question_needs_visual_detects_visual_requests():
-    assert not question_needs_visual("Que signifie le voyant AL-02 ?")
-    assert not question_needs_visual("Quel est le rôle des deux fabrics ?")
+    assert not question_needs_visual("Comment tester une sonde lambda ?")
+    assert not question_needs_visual("Quel est le rôle du catalyseur ?")
     assert question_needs_visual("Décris l'image du panneau frontal")
     assert question_needs_visual("Fais un OCR de cette capture")
+    assert question_needs_visual("Montre le schéma du faisceau moteur HDI")
 
 
 def test_hybrid_search_skips_image_branch_for_text_questions(tmp_settings, monkeypatch):

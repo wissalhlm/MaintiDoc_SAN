@@ -71,7 +71,7 @@ def test_controlled_rewrite_loop_retries_once_on_empty_retrieval(tmp_settings):
     out = run_agent(DummyRuntime(tmp_settings, retriever, gen), "Voyant orange sur le contrôleur ?")
 
     assert len(retriever.calls) == 2
-    assert "AL-02" in retriever.calls[1]
+    assert "DTC" in retriever.calls[1]
     assert out["attempts"] == 2
     assert any("réécriture contrôlée" in s for s in out["steps"])
     assert "total_ms" in out["timings_ms"]
@@ -119,10 +119,10 @@ def test_calibrated_reranker_boosts_domain_identifiers(tmp_settings, monkeypatch
         document_id="DOC-test",
         page=5,
         type=ElementType.TABLE,
-        content="Tableau des alarmes : AL-02 voyant orange disque en pré-alerte.",
+        content="Tableau des codes défaut : P0420 catalyseur en pré-alerte.",
         text_score=0.72,
     )
-    ranked = reranker.rerank("Que signifie le voyant AL-02 ?", [c_wrong, c_right])
+    ranked = reranker.rerank("Que signifie le code défaut P0420 ?", [c_wrong, c_right])
     assert ranked[0].evidence_id == "p05-table-01"
 
 

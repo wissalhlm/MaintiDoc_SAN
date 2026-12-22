@@ -1,105 +1,98 @@
-"""Tests Étape 4 : Connexion réelle Client <-> Serveur MCP (stdio).
+"""Tests MCP : outils d'équipement, tickets et validation humaine.
 
-Vérifie :
-- négociation MCP réelle et liste des 3 outils obligatoires,
-- consultation de l'historique (lecture) et gestion d'équipement inconnu,
-- consultation des tickets ouverts (lecture),
-- séparation lecture / écriture côté client MCP,
-- blocage strict de create_ticket tant que human_confirmed != True,
-- création effective après confirmation humaine explicite,
-- prévention des créations en double (idempotence et ticket ouvert similaire),
-- journal d'audit MCP écrit sur disque.
+Vérifie sur la pile active (MCPStore + equipment_tools + ticket_tools +
+ApprovalManager) :
+- historique véhicule (lecture) et équipement inconnu,
+- tickets ouverts (lecture),
+- brouillon pending_approval sans création réelle,
+- approbation / rejet par un humain habilité,
+- idempotence et prévention des doublons.
 """
 from __future__ import annotations
 
-from pathlib import Path
+import pytest
 
-from src.mcp.client import MaintiDocMCPClient
-from src.mcp.demo_db import DemoDB
+from config.settings import Settings
+from src.common.exceptions import SecurityError
+from src.human_review.approval_manager import ApprovalManager
+from src.mcp.equipment_tools import get_equipment_history, get_open_tickets
+from src.mcp.store import MCPStore
+from src.mcp.ticket_tools import CreateTicketInput, prepare_ticket
 
 
-def test_real_mcp_stdio_tools_human_validation_and_deduplication(tmp_path: Path):
-    project_root = Path(__file__).resolve().parent.parent
-    demo_dir = tmp_path / "demo_maintenance"
-    DemoDB(demo_dir)
-
-    client = MaintiDocMCPClient(project_root=project_root, demo_db_dir=demo_dir)
-
-    # 1. Connexion réelle au serveur MCP et découverte des 3 outils
-    tools = client.list_tools()
-    tool_names = {t["name"] for t in tools}
-    assert {"get_equipment_history", "get_open_tickets", "create_ticket"}.issubset(tool_names)
-
-    # 2. get_equipment_history()
-    hist = client.get_equipment_history("SAN-LAB-2000")
-    assert hist["ok"] is True
-    assert hist["mode"] == "READ"
-    assert hist["interventions_count"] == 4
-
-    hist_unknown = client.get_equipment_history("SAN-UNKNOWN-9999")
-    assert hist_unknown["ok"] is False
-    assert "SAN-LAB-2000" in hist_unknown["known_equipment"]
-
-    # 3. get_open_tickets()
-    open_before = client.get_open_tickets()
-    assert open_before["ok"] is True
-    assert open_before["open_count"] == 2
-
-    # 4. Séparation lecture / écriture côté client (allow_write=False par défaut)
-    blocked_client = client.call_tool(
-        "create_ticket",
-        {"equipment_id": "SAN-LAB-2000", "title": "Test blocage", "description": "Description suffisamment longue"},
-        allow_write=False,
+def _settings(tmp_path) -> Settings:
+    return Settings(
+        project_root=tmp_path,
+        storage_dir=tmp_path / "storage",
+        mcp_data_dir=tmp_path / "storage" / "mcp",
+        tickets_dir=tmp_path / "storage" / "tickets",
+        audit_log_path=tmp_path / "storage" / "audit.jsonl",
+        mlflow_enabled=False,
     )
-    assert blocked_client["ok"] is False
-    assert blocked_client["status"] == "write_blocked_by_client"
 
-    # 5. Règle obligatoire côté serveur MCP : refus si human_confirmed=False
-    blocked_server = client.create_ticket_confirmed(
-        equipment_id="SAN-LAB-2000",
-        title="Contrôle préventif contrôleur B",
-        description="Vérification suite à événement INC-130 sur le contrôleur B.",
-        priority="medium",
-        evidence_ids=["P06-TAB01"],
-        human_confirmed=False,
-        confirmation_token="",
+
+def test_equipment_history_read_and_unknown(tmp_path):
+    settings = _settings(tmp_path)
+    hist = get_equipment_history("VEH-2000", settings=settings)
+    assert hist["equipment_id"] == "VEH-2000"
+    assert len(hist["history"]) == 4
+    assert any("P0420" in e["summary"] for e in hist["history"])
+
+    with pytest.raises(SecurityError):
+        get_equipment_history("VEH-UNKNOWN-9", settings=settings)
+
+
+def test_open_tickets_read_only(tmp_path):
+    settings = _settings(tmp_path)
+    tickets = get_open_tickets(settings=settings)
+    assert len(tickets) == 2
+    assert {t["ticket_id"] for t in tickets} == {"TKT-1001", "TKT-1002"}
+
+
+def test_ticket_draft_pending_approval_then_human_decision(tmp_path):
+    settings = _settings(tmp_path)
+    manager = ApprovalManager(settings)
+
+    payload = CreateTicketInput(
+        equipment_id="VEH-2000",
+        title="Remplacement sonde lambda amont",
+        description="Sonde lambda amont défectueuse détectée au contrôle multimètre.",
+        priority="high",
+        idempotency_key="test-draft-001",
     )
-    assert blocked_server["ok"] is False
-    assert blocked_server["status"] == "awaiting_human_validation"
-    assert client.get_open_tickets()["open_count"] == 2
+    draft = prepare_ticket(payload, created_by="test", settings=settings)
+    assert draft["status"] == "pending_approval"
+    assert draft["ticket_id"].startswith("TKT-")
 
-    # 6. Création effective APRÈS confirmation humaine explicite
-    created = client.create_ticket_confirmed(
-        equipment_id="SAN-LAB-2000",
-        title="Contrôle préventif contrôleur B",
-        description="Vérification suite à événement INC-130 sur le contrôleur B.",
-        priority="medium",
-        evidence_ids=["P06-TAB01"],
-        human_confirmed=True,
-        confirmation_token="HUMAN-OK-TEST01",
+    # Le brouillon est visible comme "en attente" mais pas comme ordre ouvert.
+    assert draft["ticket_id"] in {t["ticket_id"] for t in manager.pending_tickets()}
+    open_ids = {t["ticket_id"] for t in MCPStore(settings).open_tickets()}
+    assert draft["ticket_id"] in open_ids  # pending_approval fait partie des statuts ouverts
+
+    # Approbation humaine -> created_simulated
+    approved = manager.approve(draft["ticket_id"], "admin-user", "admin")
+    assert approved["status"] == "created_simulated"
+    assert approved["approved_by"] == "admin-user"
+
+    # Idempotence : même payload -> même ticket, pas de doublon
+    again = prepare_ticket(payload, created_by="test", settings=settings)
+    assert again["ticket_id"] == draft["ticket_id"]
+
+    # Rejet humain sur un second brouillon
+    payload2 = CreateTicketInput(
+        equipment_id="VEH-2001", title="Fuite AdBlue", description="Trace de liquide AdBlue sous le réservoir SCR, contrôle du dosage requis.",
+        priority="medium", idempotency_key="test-draft-002",
     )
-    assert created["ok"] is True
-    assert created["status"] == "created"
-    assert created["ticket"]["ticket_id"] == "TKT-003"
-    assert client.get_open_tickets()["open_count"] == 3
+    draft2 = prepare_ticket(payload2, created_by="test", settings=settings)
+    rejected = manager.reject(draft2["ticket_id"], "admin-user", "admin", reason="doublon potentiel")
+    assert rejected["status"] == "rejected"
 
-    # 7. Prévention des doublons : même demande confirmée une 2e fois -> pas de TKT-004
-    dup = client.create_ticket_confirmed(
-        equipment_id="SAN-LAB-2000",
-        title="Contrôle préventif contrôleur B",
-        description="Vérification suite à événement INC-130 sur le contrôleur B.",
-        priority="medium",
-        evidence_ids=["P06-TAB01"],
-        human_confirmed=True,
-        confirmation_token="HUMAN-OK-TEST02",
-    )
-    assert dup["ok"] is True
-    assert dup["deduplicated"] is True
-    assert dup["ticket"]["ticket_id"] == "TKT-003"
-    assert client.get_open_tickets()["open_count"] == 3
 
-    # 8. Traçabilité : audit serveur + traces client
-    audit_file = demo_dir / "mcp_audit.jsonl"
-    assert audit_file.exists()
-    assert len(audit_file.read_text(encoding="utf-8").splitlines()) >= 5
-    assert len(client.traces) >= 5
+def test_prepare_ticket_rejects_unknown_equipment(tmp_path):
+    settings = _settings(tmp_path)
+    with pytest.raises(SecurityError):
+        prepare_ticket(
+            CreateTicketInput(equipment_id="VEH-9999", title="Inconnu",
+                              description="Description suffisamment longue pour passer la validation."),
+            created_by="test", settings=settings,
+        )

@@ -21,3 +21,15 @@ backups/
 **/torch/
 models_cache/
 -files*
+
+# Logs et fichiers temporaires d'évaluation
+data/evaluation/_*.log
+data/evaluation/_*.json
+data/evaluation/reports/report_*.json
+
+# Archives et documents volumineux
+data/documents.zip
+data/documents/
+
+# Fichier parasite Windows
+nul

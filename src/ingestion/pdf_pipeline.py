@@ -76,12 +76,25 @@ def _should_tile_page(page: pymupdf.Page, text: str, type_document: str, tiling_
     return ratio <= float(tiling_cfg.get("max_text_chars_per_pt_ratio", 5.0))
 
 
+def _image_location(images_dir: Path, rel_name: str, storage_dir: Path | None) -> tuple[str | None, str | None]:
+    """Retourne (image_path absolu, image_relpath) : relatif à storage_dir si possible."""
+    dest = images_dir / rel_name
+    if storage_dir is not None:
+        try:
+            rel = dest.resolve().relative_to(Path(storage_dir).resolve())
+            return None, str(rel).replace("\\", "/")
+        except (ValueError, OSError):
+            pass
+    return str(dest), None
+
+
 def _render_tiled_page(
     page: pymupdf.Page,
     page_index: int,
     document_id: str,
     digest: str,
     images_dir: Path,
+    storage_dir: Path | None,
     tiling_cfg: dict[str, Any],
     meta_kwargs: dict[str, Any],
 ) -> list[ElementRecord]:
@@ -115,14 +128,15 @@ def _render_tiled_page(
         element_id = f"p{page_index:02d}-schema-overview"
         rel_name = f"{element_id}.png"
         (images_dir / rel_name).write_bytes(png_bytes)
+        img_path, img_relpath = _image_location(images_dir, rel_name, storage_dir)
         records.append(ElementRecord(
             document_id=document_id,
             element_id=element_id,
             page=page_index,
             type=ElementType.IMAGE,
             content=f"Schéma grand format — vue d'ensemble page {page_index} ({full_w}x{full_h} px rendu).",
-            image_path=str(images_dir / rel_name),
-            image_relpath=f"processed/{document_id}/images/{rel_name}",
+            image_path=img_path,
+            image_relpath=img_relpath,
             image_sha256=sha256_bytes(png_bytes),
             width=overview.width,
             height=overview.height,
@@ -162,6 +176,7 @@ def _render_tiled_page(
             element_id = f"p{page_index:02d}-tile-{r + 1}x{c + 1}"
             rel_name = f"{element_id}.png"
             (images_dir / rel_name).write_bytes(png_bytes)
+            img_path, img_relpath = _image_location(images_dir, rel_name, storage_dir)
             records.append(ElementRecord(
                 document_id=document_id,
                 element_id=element_id,
@@ -171,8 +186,8 @@ def _render_tiled_page(
                     f"Schéma grand format — tuile {tile_idx}/{rows * cols} "
                     f"(ligne {r + 1}/{rows}, colonne {c + 1}/{cols}, page {page_index})."
                 ),
-                image_path=str(images_dir / rel_name),
-                image_relpath=f"processed/{document_id}/images/{rel_name}",
+                image_path=img_path,
+                image_relpath=img_relpath,
                 image_sha256=sha256_bytes(png_bytes),
                 width=crop.width,
                 height=crop.height,
@@ -381,6 +396,7 @@ def ingest_pdf(
                     document_id=document_id,
                     digest=digest,
                     images_dir=images_dir,
+                    storage_dir=settings.storage_dir,
                     tiling_cfg=tiling_cfg,
                     meta_kwargs=meta_kwargs,
                 )
@@ -415,8 +431,8 @@ def ingest_pdf(
                 image_index += 1
                 element_id = f"p{page_index:02d}-image-{image_index:02d}"
                 rel_name = f"{element_id}.png"
-                rel_path = f"processed/{document_id}/images/{rel_name}"
                 (images_dir / rel_name).write_bytes(png_bytes)
+                img_path, img_relpath = _image_location(images_dir, rel_name, settings.storage_dir)
 
                 figure_ids = figure_ids_by_page.get(page_index, [])
                 figure_id = figure_ids[image_index - 1] if len(figure_ids) == image_index else (figure_ids[0] if len(figure_ids) == 1 else None)
@@ -431,8 +447,8 @@ def ingest_pdf(
                     page=page_index,
                     type=ElementType.IMAGE,
                     content=f"Image extraite de la page {page_index} ({width}x{height}).",
-                    image_path=str(images_dir / rel_name),
-                    image_relpath=rel_path,
+                    image_path=img_path,
+                    image_relpath=img_relpath,
                     image_sha256=sha256_bytes(png_bytes),
                     width=width,
                     height=height,

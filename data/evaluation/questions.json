@@ -1,97 +1,65 @@
 {
   "questions": [
     {
-      "question": "Quelle est la durée du stage pour devenir notaire selon la loi n° 32-09 ?",
-      "category": "notariat",
+      "question": "Quelles précautions de sécurité faut-il respecter avant d'intervenir sur un ballast de phare au xénon ?",
+      "category": "eclairage",
       "relevant_refs": [],
-      "relevant_pages": [],
+      "relevant_pages": [1, 7, 8],
       "expected_status": "answered",
       "requires_image": false,
       "requires_table": false,
-      "notes": "Réponse attendue : stage de quatre années (1 an institut + 3 ans étude)."
+      "notes": "Guide phares xénon : haute tension, précautions d'intervention."
     },
     {
-      "question": "Que modifie la loi n° 12-18 au Code pénal marocain ?",
-      "category": "penal",
+      "question": "Comment contrôler le fonctionnement d'une sonde lambda et quelles sont les causes fréquentes de panne ?",
+      "category": "capteurs",
       "relevant_refs": [],
-      "relevant_pages": [],
-      "expected_status": "answered",
-      "requires_image": false,
-      "requires_table": false
-    },
-    {
-      "question": "Quelle durée de conservation des documents clients prévoit la loi n° 43-05 ?",
-      "category": "blanchiment",
-      "relevant_refs": [],
-      "relevant_pages": [],
+      "relevant_pages": [9, 15],
       "expected_status": "answered",
       "requires_image": false,
       "requires_table": false,
-      "notes": "Réponse attendue : dix ans."
+      "notes": "Sonde lambda HELLA : contrôle multimètre, causes de panne."
     },
     {
-      "question": "Que dit la Constitution marocaine de 2011 sur la forme de l'État ?",
-      "category": "constitution",
+      "question": "Quels sont les symptômes d'un compresseur de climatisation défaillant ?",
+      "category": "climatisation",
       "relevant_refs": [],
-      "relevant_pages": [],
+      "relevant_pages": [11],
       "expected_status": "answered",
       "requires_image": false,
-      "requires_table": false
+      "requires_table": false,
+      "notes": "Compresseur défectueux : fuite, bruits, absence de refroidissement."
     },
     {
-      "question": "Quelles sont les règles du bail commercial au Maroc ?",
-      "category": "commerce",
+      "question": "Quel est le rôle du filtre à particules (FAP) et des systèmes de post-traitement ?",
+      "category": "echappement",
       "relevant_refs": [],
-      "relevant_pages": [],
+      "relevant_pages": [3, 13],
       "expected_status": "answered",
       "requires_image": false,
-      "requires_table": false
+      "requires_table": false,
+      "notes": "Échappement : structure FAP, seuils, post-traitement."
     },
     {
-      "question": "Que prévoit la loi n° 70-03 (moudawana) en matière de mariage ?",
-      "category": "famille",
+      "question": "Montre-moi le schéma du faisceau électrique du moteur HDI",
+      "category": "electricite",
       "relevant_refs": [],
-      "relevant_pages": [],
+      "relevant_pages": [1],
       "expected_status": "answered",
-      "requires_image": false,
-      "requires_table": false
+      "requires_image": true,
+      "requires_table": false,
+      "visual_query": "schéma faisceau électrique HDI connecteurs calculateur",
+      "notes": "Schéma électrique : tuile p01-tile-3x2 attendue en image."
     },
     {
-      "question": "En quoi consiste la procédure d'expropriation pour utilité publique ?",
-      "category": "immobilier",
-      "relevant_refs": [],
-      "relevant_pages": [],
-      "expected_status": "answered",
-      "requires_image": false,
-      "requires_table": false
-    },
-    {
-      "question": "Quelle est la durée légale du travail selon le Code du travail marocain ?",
-      "category": "travail",
-      "relevant_refs": [],
-      "relevant_pages": [],
-      "expected_status": "answered",
-      "requires_image": false,
-      "requires_table": false
-    },
-    {
-      "question": "Quel est le rôle du notaire selon les textes du notariat ?",
-      "category": "notariat",
-      "relevant_refs": [],
-      "relevant_pages": [],
-      "expected_status": "answered",
-      "requires_image": false,
-      "requires_table": false
-    },
-    {
-      "question": "Quelle est la recette de la tarte aux pommes ?",
+      "question": "Quelle est la recette traditionnelle de la tarte aux pommes caramélisées ?",
       "category": "hors_perimetre",
       "relevant_refs": [],
       "relevant_pages": [],
       "expected_status": "insufficient_evidence"
     },
     {
-      "question": "ça va ?",
+      "question": "problème",
       "category": "ambigu",
       "relevant_refs": [],
       "relevant_pages": [],

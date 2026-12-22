@@ -84,3 +84,12 @@ def get_system_prompt(path: str | Path | None = None) -> str:
 
 def get_safety_config(path: str | Path | None = None) -> dict[str, Any]:
     return dict(load_domain_config(path).get("safety", {}) or {})
+
+
+def get_retrieval_config(path: str | Path | None = None) -> dict[str, Any]:
+    return dict(load_domain_config(path).get("retrieval", {}) or {})
+
+
+def get_axes_config(path: str | Path | None = None) -> list[dict[str, Any]]:
+    raw = load_domain_config(path).get("axes", []) or []
+    return [dict(a) for a in raw if isinstance(a, dict) and a.get("id")]

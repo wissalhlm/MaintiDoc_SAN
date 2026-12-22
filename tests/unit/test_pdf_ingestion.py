@@ -3,6 +3,7 @@ from pathlib import Path
 from src.common.models import ElementType
 from src.ingestion.corpus_catalog import lookup_corpus_entry
 from src.ingestion.pdf_pipeline import clean_extracted_text, ingest_pdf
+from src.utils.helpers import resolve_asset_path
 
 AUTO_DIR = Path("data/documents/automobile")
 HELLA_LAMBDA_PDF = AUTO_DIR / "Sonde lambda - Contrôle, dépannage et remplacement _ HELLA.pdf"
@@ -76,5 +77,6 @@ def test_ingest_hdi_large_schema_is_tiled(tmp_settings):
     assert len(tile_elements) >= 1
     for tile in tile_elements:
         assert tile.type == ElementType.IMAGE
-        assert tile.image_path and Path(tile.image_path).exists()
+        tile_path = resolve_asset_path(tile.image_path or tile.image_relpath, tmp_settings.storage_dir)
+        assert tile_path is not None and tile_path.exists()
         assert tile.width and tile.height

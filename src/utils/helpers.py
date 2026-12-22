@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,31 @@ def safe_filename(name: str) -> str:
 
 def normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
+
+
+def normalize_unicode(text: str) -> str:
+    text = unicodedata.normalize("NFKD", (text or "").lower())
+    return "".join(c for c in text if not unicodedata.combining(c))
+
+
+STOPWORDS_FR = {
+    "le", "la", "les", "un", "une", "des", "du", "de", "d", "et", "ou", "a", "au", "aux",
+    "en", "dans", "sur", "pour", "par", "avec", "sans", "ce", "cet", "cette", "ces",
+    "que", "qui", "quoi", "quel", "quelle", "quels", "quelles", "est", "sont", "il", "elle",
+    "se", "son", "sa", "ses", "leur", "leurs", "nous", "vous", "je", "tu", "on", "ne", "pas",
+    "plus", "peut", "faire", "comment", "signifie", "concerne",
+}
+
+
+def tokenize(text: str, drop_stopwords: bool = True) -> list[str]:
+    norm = normalize_unicode(text)
+    # Conserver les codes techniques avec tirets (ex: p0420, auto-cap-002, inc-117)
+    tech_codes = re.findall(r"\b[a-z]{2,6}-\d{2,4}(?:-\d{2})?\b|\bvol-[a-z0-9]+\b", norm)
+    words = re.findall(r"[a-z0-9]+", norm)
+    if drop_stopwords:
+        words = [w for w in words if w not in STOPWORDS_FR and len(w) > 1]
+    # Donner un poids fort aux codes techniques exacts
+    return words + tech_codes * 2
 
 
 def truncate_text(text: str, max_chars: int) -> str:

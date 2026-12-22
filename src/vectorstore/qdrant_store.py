@@ -106,6 +106,12 @@ class QdrantStore:
         )
 
     # ------------------------------------------------------------------ util
+    def _collection_exists(self, name: str) -> bool:
+        try:
+            return name in {c.name for c in self.client.get_collections().collections}
+        except Exception:
+            return False
+
     def _ensure_collection(self, name: str, dim: int) -> None:
         existing = {c.name for c in self.client.get_collections().collections}
         if name not in existing:
@@ -229,20 +235,26 @@ class QdrantStore:
         return len(points)
 
     def search_text(self, query_vector: np.ndarray, top_k: int = 8) -> list[dict]:
+        if not self._collection_exists(self.text_collection):
+            return []
         res = self.client.query_points(collection_name=self.text_collection, query=[float(x) for x in query_vector], limit=top_k, with_payload=True).points
         return [{"payload": p.payload, "score": float(p.score)} for p in res]
 
     def search_visual(self, query_vector: np.ndarray, top_k: int = 6) -> list[dict]:
+        if not self._collection_exists(self.visual_collection):
+            return []
         res = self.client.query_points(collection_name=self.visual_collection, query=[float(x) for x in query_vector], limit=top_k, with_payload=True).points
         return [{"payload": p.payload, "score": float(p.score)} for p in res]
 
     def count(self) -> dict:
         return {
-            "text": int(self.client.count(collection_name=self.text_collection, exact=True).count),
-            "visual": int(self.client.count(collection_name=self.visual_collection, exact=True).count),
+            "text": int(self.client.count(collection_name=self.text_collection, exact=True).count) if self._collection_exists(self.text_collection) else 0,
+            "visual": int(self.client.count(collection_name=self.visual_collection, exact=True).count) if self._collection_exists(self.visual_collection) else 0,
         }
 
     def indexed_documents(self) -> list[dict]:
+        if not self._collection_exists(self.text_collection):
+            return []
         docs: dict[str, dict] = {}
         offset = None
         while True:
@@ -262,7 +274,8 @@ class QdrantStore:
 
     def delete_by_document(self, document_sha256: str) -> None:
         for coll in (self.text_collection, self.visual_collection):
-            self.client.delete(collection_name=coll, points_selector=self._document_sha_filter(document_sha256))
+            if self._collection_exists(coll):
+                self.client.delete(collection_name=coll, points_selector=self._document_sha_filter(document_sha256))
         logger.info("Document supprimé de Qdrant : %s", document_sha256[:16])
 
     # --------------------------------------------------------- API active
@@ -295,6 +308,8 @@ class QdrantStore:
         # Fail-closed : une liste de rôles explicitement vide ne doit rien retourner.
         if roles is not None and not roles:
             return []
+        if not self._collection_exists(collection):
+            return []
         query_filter = self._access_filter(roles, axes=axes, type_documents=type_documents)
         res = self.client.query_points(
             collection_name=collection,
@@ -310,6 +325,8 @@ class QdrantStore:
         return results
 
     def _count_with_filter(self, collection: str, query_filter: Filter | None = None) -> int:
+        if not self._collection_exists(collection):
+            return 0
         try:
             return int(self.client.count(collection_name=collection, count_filter=query_filter, exact=True).count)
         except TypeError:
@@ -323,7 +340,8 @@ class QdrantStore:
         deleted = self.document_point_count(document_id)
         flt = self._document_filter(document_id)
         for collection in (self.text_collection, self.image_collection):
-            self.client.delete(collection_name=collection, points_selector=flt)
+            if self._collection_exists(collection):
+                self.client.delete(collection_name=collection, points_selector=flt)
         logger.info("Document supprimé : %s (%s points)", document_id, deleted)
         return deleted
 
@@ -332,6 +350,8 @@ class QdrantStore:
         clean_roles = sorted({str(r).lower() for r in roles if str(r).lower() in allowed})
         updated = 0
         for collection in (self.text_collection, self.image_collection):
+            if not self._collection_exists(collection):
+                continue
             offset = None
             while True:
                 points, offset = self.client.scroll(

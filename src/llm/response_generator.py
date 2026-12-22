@@ -14,13 +14,14 @@ from pydantic import ValidationError
 from config.settings import Settings, get_settings
 from src.common.exceptions import LLMError
 from src.common.models import AnswerStatus, Citation, GeneratedAnswer, SearchCandidate, enum_value
+from config.domain import get_system_prompt
 from src.llm.ollama_client import OllamaService
 from src.llm.prompt_templates import ANSWER_SCHEMA, SYSTEM_PROMPT, build_user_prompt
-from src.utils.helpers import resolve_asset_path, truncate_text
+from src.utils.helpers import resolve_asset_path, tokenize, truncate_text
 
 logger = logging.getLogger(__name__)
 
-_REF_RE = re.compile(r"[A-Z]+-[A-Za-z0-9]+:p\d+:[A-Za-z0-9_\-]+")
+_REF_RE = re.compile(r"[A-Z0-9]+(?:-[A-Za-z0-9]+)+:p\d+:[A-Za-z0-9_\-]+")
 _VISION_REQUEST_RE = re.compile(
     r"\b(ocr|analyse(?:r)?\s+l['’]?image|décris|decris|description\s+d['’]?une?\s+image|"
     r"que\s+vois|qu['’]est-ce\s+que\s+tu\s+vois|photo|capture|screenshot|"
@@ -94,6 +95,14 @@ def normalize_citations(raw_citations: Iterable[object], candidates: Sequence[Se
 class ResponseGenerator:
     def __init__(self, settings: Settings | None = None):
         self.settings = settings or get_settings()
+        # Le prompt système vient de config/domain.yaml (prompts.system) ;
+        # repli sur le gabarit embarqué si la config est absente ou vide.
+        domain_prompt = ""
+        try:
+            domain_prompt = get_system_prompt(getattr(self.settings, "domain_config_path", None))
+        except Exception:
+            domain_prompt = ""
+        self.system_prompt = domain_prompt.strip() or SYSTEM_PROMPT
         self.llm = OllamaService(self.settings)
         self.vision_llm = (
             OllamaService(
@@ -213,6 +222,41 @@ class ResponseGenerator:
                 images.append(path.read_bytes())
         return images[: self.settings.max_context_images]
 
+    def _extractive_fallback(self, question: str, candidates: Sequence[SearchCandidate],
+                             operational_context: str | None) -> GeneratedAnswer:
+        """Réponse de repli sans LLM : extrait les phrases les plus pertinentes."""
+        q_tokens = set(tokenize(question))
+        scored: list[tuple[float, SearchCandidate, str]] = []
+        for c in candidates:
+            if enum_value(c.type) == "image" or not c.content:
+                continue
+            for seg in re.split(r"\n+|(?<=[.!?])\s+", c.content):
+                seg = seg.strip()
+                if len(seg) < 18:
+                    continue
+                overlap = len(q_tokens & set(tokenize(seg))) / max(len(q_tokens), 1)
+                code_bonus = 0.25 if any("-" in t and t in tokenize(seg) for t in q_tokens) else 0.0
+                scored.append((overlap + code_bonus, c, seg))
+        scored.sort(key=lambda x: -x[0])
+        top = [s for s in scored if s[0] > 0][:3]
+        if not top:
+            answer = "Aucune preuve suffisamment pertinente dans la documentation automobile pour répondre avec certitude."
+            return GeneratedAnswer(
+                status=AnswerStatus.INSUFFICIENT_EVIDENCE, answer=answer,
+                uncertainties=["Preuves insuffisantes : abstention (mode extractif local)."],
+            )
+        citations, _ = normalize_citations(
+            [{"ref": _candidate_ref(c)} for _, c, _ in top], list(candidates)
+        )
+        answer = "\n".join(f"- {seg}" for _, _, seg in top)
+        uncertainties = ["Réponse extractive locale (LLM indisponible) : vérifiez les citations humainement."]
+        if operational_context:
+            uncertainties.append("Des données opérationnelles MCP étaient disponibles mais non exploitées en mode extractif.")
+        return GeneratedAnswer(
+            status=AnswerStatus.ANSWERED if citations else AnswerStatus.INSUFFICIENT_EVIDENCE,
+            answer=answer, citations=citations, uncertainties=uncertainties,
+        )
+
     def generate(self, question: str, selected: Sequence[SearchCandidate],
                  operational_context: str | None = None, prefer_vision: bool = False,
                  user_images: Sequence[bytes] | None = None) -> GeneratedAnswer:
@@ -235,8 +279,10 @@ class ResponseGenerator:
             service_verified = True
 
         if not service_verified and not service.is_available():
-            model = getattr(service, "model", self.settings.llm_model)
-            raise LLMError(f"Modèle {model} indisponible sur {self.settings.ollama_host}")
+            # Repli extractif local : réponse déterministe construite depuis les
+            # preuves (phrases à fort recouvrement lexical), toujours citée.
+            logger.warning("LLM indisponible : repli extractif local.")
+            return self._extractive_fallback(question, candidates, operational_context)
 
         attach_user_image = attach_images and bool(user_image_bytes)
         if attach_user_image:
@@ -261,7 +307,7 @@ class ResponseGenerator:
         for _ in range(4):
             blocks = self._evidence_blocks(candidates, attach_images=attach_images, max_chars=context_chars)
             messages = [
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": self.system_prompt},
                 {"role": "user", "content": build_user_prompt(
                     question, blocks, allowed_refs,
                     operational_context=operational_context,

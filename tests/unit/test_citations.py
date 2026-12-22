@@ -23,3 +23,21 @@ def test_normalize_citations_maps_figure_id():
     assert len(citations) == 1
     assert citations[0].ref == "DOC-abc:p5:p05-image-01"
     assert invalid == []
+
+
+def test_normalize_citations_accepts_multi_hyphen_auto_document_ids():
+    cand = SearchCandidate(
+        evidence_id="p01-tile-1x1",
+        document_id="AUTO-SCH-HDI-001",
+        page=1,
+        type=ElementType.IMAGE,
+        content="Schéma faisceau HDI",
+        figure_id="SCHEMA-P01-R1C1",
+    )
+    citations, invalid = normalize_citations(
+        ["[SOURCE AUTO-SCH-HDI-001:p1:p01-tile-1x1]", "AUTO-SCH-HDI-001:p99:fake"],
+        [cand],
+    )
+    assert len(citations) == 1
+    assert citations[0].ref == "AUTO-SCH-HDI-001:p1:p01-tile-1x1"
+    assert invalid == ["AUTO-SCH-HDI-001:p99:fake"]

@@ -1,11 +1,11 @@
-"""Adaptation et fine-tuning ciblé du reranker sur le domaine SAN.
+"""Adaptation et fine-tuning ciblé du reranker sur le domaine automobile.
 
 Supporte deux mécanismes complémentaires :
 1. `calibration` : optimisation des poids de fusion domaine (score CrossEncoder,
-   similarité vectorielle, recouvrement lexical, identifiants SAN AL-xx/FIG-xx/INC-xx,
+   similarité vectorielle, recouvrement lexical, identifiants AUTO-xx/DTC/VEH-xx,
    et boost tableaux) pour maximiser Recall@5, nDCG@5, MRR@10 et Hit@1.
 2. `cross_encoder` : fine-tuning ciblé du CrossEncoder multilingue sur les paires
-   (question, extrait positif/négatif dur) issues du corpus SAN, sauvegardé dans
+   (question, extrait positif/négatif dur) issues du corpus automobile, sauvegardé dans
    `settings.adapted_reranker_dir`.
 3. `full` : exécute le fine-tuning ciblé du CrossEncoder puis la calibration domaine.
 """
@@ -103,7 +103,7 @@ def fine_tune_cross_encoder(
     batch_size: int = 8,
     learning_rate: float = 2e-5,
 ) -> Path:
-    """Fine-tune le CrossEncoder en PyTorch natif sur les paires SAN et sauvegarde le modèle."""
+    """Fine-tune le CrossEncoder en PyTorch natif sur les paires du corpus automobile et sauvegarde le modèle."""
     if not pairs:
         raise MaintiDocError("Aucune paire d'entraînement pour le fine-tuning du reranker.")
 

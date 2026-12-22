@@ -244,7 +244,44 @@ retrieval:
     schema: "automotive technical schematic diagram"
     schéma: "automotive technical schematic diagram"
     figure: "automotive technical figure diagram"
-  domain_id_regex: "\\b(AUTO-[A-Z0-9-]+|DTC\\s*[PCBU]\\d{4}|[PCBU]\\d{4}|R-?134a|R-?1234yf|5DV\\s*\\d{3}\\s*\\d{3}(?:-\\d{2})?|00\\.\\d{2}\\.\\d{3})\\b"
+  domain_id_regex: "\\b(AUTO-[A-Z0-9-]+|DTC\\s*[PCBU]\\d{4}|[PCBU]\\d{4}|R-?134a|R-?1234yf|5DV\\s*[0-9A-Z]{3}\\s*[0-9A-Z]{3}(?:-[0-9A-Z]{2})?|00\\.\\d{2}\\.\\d{3})\\b"
+  table_query_keywords:
+    - tableau
+    - symptome
+    - symptôme
+    - cause
+    - valeur
+    - resistance
+    - résistance
+    - tension
+    - code
+    - reference
+    - référence
+    - connecteur
+    - broche
+    - fiche
+    - couple
+    - pression
+    - refrigerants
+    - fluide
+  visual_query_triggers:
+    - ocr
+    - photo
+    - capture
+    - screenshot
+    - image
+    - schema
+    - schéma
+    - diagramme
+    - figure
+    - faisceau
+    - cablage
+    - câblage
+    - connecteur
+    - plan
+    - decris
+    - décris
+    - que vois
 
 safety:
   disclaimer: "Cet assistant ne remplace pas un diagnostic physique réalisé par un professionnel qualifié en atelier."
@@ -278,7 +315,7 @@ prompts:
     - N'invente aucun pourcentage de confiance.
     Réponds en français, de manière concise et factuelle, en JSON strict conforme au schéma.
     Format attendu :
-    {"status":"answered","answer":"Réponse concise ici.","citations":["AUTO-CAP-002:p2:p02-text"],"uncertainties":[],"clarification_question":null,"proposed_action":null}
+    {"status":"answered","answer":"Réponse concise ici.","citations":["AUTO-CAP-002:p2:p02-text"],"uncertainties":[],"clarification_question":null}
 
 ui:
   app_title: "MaintiDoc — Diagnostic & Maintenance Automobile"

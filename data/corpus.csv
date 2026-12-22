@@ -15,12 +15,12 @@ AUTO-REF-001,Contrôle du système de refroidissement - Dépannage & diagnostic,
 AUTO-REF-002,Refroidissement moteur - Structure & fonctionnement,automobile/Refroidissement moteur - Structure & fonctionnement _ HELLA.pdf,refroidissement,guide_technique,HELLA,fr,,,technicien;chef_atelier
 AUTO-REF-003,Rinçage & purge du système de refroidissement - Instructions,automobile/Rinçage & purge du système de refroidissement - Instructions _ HELLA.pdf,refroidissement,guide_technique,HELLA,fr,,,technicien;chef_atelier
 AUTO-FRN-001,Remplacer les disques de frein et les étriers de frein,automobile/Remplacer les disques de frein et les étriers de frein _ HELLA.pdf,freinage,guide_technique,HELLA,fr,,,technicien;chef_atelier
-AUTO-HS-001,Stations de charge climatisation R-134a et R-1234yf (ACS),_hors_sujet/acs_r134_r1234_gamme_1987fpa315_2019-03.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
-AUTO-HS-002,Brochure capteurs et sondes Bosch,_hors_sujet/bosch_brochure_capteurs_et_sondes_fr.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
+AUTO-HS-001,Stations de charge climatisation R-134a et R-1234yf (ACS),_hors_sujet/acs_r134_r1234_gamme_1987fpa315_2019-03.pdf,climatisation,catalogue_commercial,Bosch,fr,,,chef_atelier
+AUTO-HS-002,Brochure capteurs et sondes Bosch,_hors_sujet/bosch_brochure_capteurs_et_sondes_fr.pdf,capteurs,catalogue_commercial,Bosch,fr,,,chef_atelier
 AUTO-HS-003,Brochure filtres d'habitacle Bosch,_hors_sujet/bosch_brochure_filtre_habitacle_fr.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
 AUTO-HS-004,Brochure Bosch eXchange 2021,_hors_sujet/bosch_brochurebx_fr_2021.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
 AUTO-HS-005,Brochure banc d'essai DCI 200,_hors_sujet/brochure_dci_200_fr.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
-AUTO-HS-006,Brochure gestion thermique,_hors_sujet/brochure_gestion_thermique.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
+AUTO-HS-006,Brochure gestion thermique,_hors_sujet/brochure_gestion_thermique.pdf,climatisation,catalogue_commercial,Bosch,fr,,,chef_atelier
 AUTO-HS-007,Brochure pièces de rechange diesel Bosch,_hors_sujet/brochure_rechange_diesel_fr_hd.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
 AUTO-HS-008,Brochure relais Bosch,_hors_sujet/brochure_relais.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
 AUTO-HS-009,Fiche produit outillage injecteurs BTG 5120,_hors_sujet/factsheet_btg_5120_fr_89449.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier

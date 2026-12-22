@@ -1,10 +1,10 @@
-"""Interface web Streamlit MaintiDoc — Plateforme RAG multimodale et agentique (droit marocain).
+"""Interface web Streamlit — Assistant RAG multimodal automobile.
 
-Quatre espaces fonctionnels (périmètre étapes 1 à 4) :
+Quatre espaces fonctionnels :
 1. Documents : importation PDF, extraction/indexation Qdrant, état et inventaire.
 2. Assistant documentaire : conversation agentique LangGraph, citations et preuves.
-3. Historique des équipements : sélection d'équipement et consultation via MCP.
-4. Tickets de maintenance : tickets ouverts via MCP, préparation, récapitulatif et validation humaine explicite.
+3. Historique des véhicules : consultation via MCP (données simulées).
+4. Ordres de réparation : tickets ouverts via MCP, préparation, récapitulatif et validation humaine explicite.
 """
 from __future__ import annotations
 
@@ -16,13 +16,13 @@ import streamlit as st
 from src.services.runtime import MaintiDocRuntime
 
 st.set_page_config(
-    page_title="MaintiDoc — RAG Multimodal & Agentique (Droit marocain)",
-    page_icon="🛠️",
+    page_title="MaintiDoc Auto — RAG Multimodal & Agentique",
+    page_icon="�",
     layout="wide",
 )
 
 
-@st.cache_resource(show_spinner="Initialisation de MaintiDoc (Qdrant, Embedders, LLM, MCP, LangGraph)...")
+@st.cache_resource(show_spinner="Initialisation de l'assistant (Qdrant, Embedders, LLM, MCP, LangGraph)...")
 def get_runtime() -> MaintiDocRuntime:
     return MaintiDocRuntime()
 
@@ -41,8 +41,8 @@ def _init_session_state() -> None:
 def render_sidebar(rt: MaintiDocRuntime) -> None:
     inv = rt.indexing.inventory()
     with st.sidebar:
-        st.markdown("## 🛠️ MaintiDoc")
-        st.caption("Assistant multimodal & agentique — droit marocain (Étapes 1 à 4)")
+        st.markdown("## � MaintiDoc Automobile")
+        st.caption("Assistant multimodal & agentique — diagnostic et maintenance automobile")
         st.divider()
         st.markdown("### État technique actif")
         st.write(f"- **Stockage Qdrant :** `{rt.settings.qdrant_path.name}/` (persistant)")
@@ -52,21 +52,21 @@ def render_sidebar(rt: MaintiDocRuntime) -> None:
         )
         st.write(f"- **Embedder texte :** `{inv['text_embedder']}`")
         st.write(f"- **Embedder visuel :** `{inv['visual_embedder']}`")
-        st.write(f"- **Modèle LLM :** `{getattr(rt.llm, 'name', 'inconnu')}` (`{rt.settings.ollama_model}`)")
+        st.write(f"- **Modèle LLM :** `{getattr(rt.llm, 'name', 'inconnu')}` (`{getattr(rt.llm, 'model', 'inconnu')}`)")
         st.write(f"- **OCR Tesseract :** `{'actif' if inv['ocr_available'] else 'non installé (optionnel)'}`")
         st.write("- **Serveur MCP :** `stdio / FastMCP` (lecture & écriture séparées)")
         st.divider()
         st.info(
-            "Données d'équipement, d'historique et de tickets : **fictives** "
-            "(environnement pédagogique `SAN-LAB 2000`).\n\n"
-            "🔒 **Règle active :** aucun ticket n'est créé sans validation humaine explicite."
+            "Données de véhicules, d'historique et d'ordres de réparation : **fictives** "
+            "(environnement pédagogique `VEH-2000`).\n\n"
+            "🔒 **Règle active :** aucun ordre de réparation n'est créé sans validation humaine explicite."
         )
 
 
 def render_documents_tab(rt: MaintiDocRuntime) -> None:
-    st.subheader("📄 Espace 1 — Gestion et indexation des documents PDF juridiques")
+    st.subheader("📄 Espace 1 — Gestion et indexation des documents PDF automobiles")
     st.caption(
-        "Extraction PyMuPDF (textes, tableaux, schémas), indexation séparée texte/visuel dans Qdrant "
+        "Extraction PyMuPDF (textes, tableaux, schémas électriques), indexation séparée texte/visuel dans Qdrant "
         "et détection SHA-256 pour éviter toute réindexation inutile."
     )
 
@@ -75,14 +75,12 @@ def render_documents_tab(rt: MaintiDocRuntime) -> None:
     with col_up:
         st.markdown("#### Importer un nouveau document PDF")
         uploaded = st.file_uploader("Sélectionner un fichier PDF", type=["pdf"], key="pdf_uploader")
-        doc_id_up = st.text_input("Identifiant documentaire", value="JUR-001", key="doc_id_upload")
         force_up = st.checkbox("Forcer la réindexation si déjà présent", value=False, key="force_upload")
         if st.button("Importer et indexer le PDF importé", type="primary", disabled=uploaded is None):
             target = rt.settings.documents_dir / uploaded.name
             target.write_bytes(uploaded.getvalue())
             with st.spinner("Extraction et indexation dans Qdrant en cours..."):
-                report = rt.indexing.index_pdf(target, document_id=doc_id_up.strip() or "JUR-001",
-                                               force_reindex=force_up)
+                report = rt.indexing.index_pdf(target, force_reindex=force_up)
             st.session_state.last_index_report = report
             st.rerun()
 
@@ -98,13 +96,11 @@ def render_documents_tab(rt: MaintiDocRuntime) -> None:
                 format_func=lambda p: str(p.relative_to(rt.settings.documents_dir)),
                 key="local_pdf_select",
             )
-            doc_id_local = st.text_input("Identifiant du document local", value="JUR-001", key="doc_id_local")
             force_local = st.checkbox("Forcer la réindexation complète", value=False, key="force_local")
             if st.button("Extraire et indexer ce document", key="btn_index_local"):
                 with st.spinner(f"Traitement séquentiel de {selected_pdf.name}..."):
                     report = rt.indexing.index_pdf(
                         selected_pdf,
-                        document_id=doc_id_local.strip() or "JUR-001",
                         force_reindex=force_local,
                     )
                 st.session_state.last_index_report = report
@@ -173,18 +169,19 @@ def render_documents_tab(rt: MaintiDocRuntime) -> None:
 def render_assistant_tab(rt: MaintiDocRuntime) -> None:
     st.subheader("🤖 Espace 2 — Assistant documentaire & agentique (LangGraph)")
     st.caption(
-        "Posez une question juridique sur le corpus marocain, demandez l'historique d'un équipement, "
-        "les tickets ouverts ou la préparation d'un ticket. Le graphe LangGraph route automatiquement la demande."
+        "Posez une question technique automobile, demandez l'historique d'un véhicule, "
+        "les ordres de réparation ouverts ou la préparation d'un ordre de réparation. Le graphe LangGraph route automatiquement la demande."
     )
 
     with st.expander("💡 Exemples de questions rapides pour la démonstration", expanded=False):
         ex_cols = st.columns(2)
         examples = [
-            "Quelle durée de conservation des documents prévoit la loi n° 43-05 ?",
-            "Que modifie la loi n° 12-18 au Code pénal marocain ?",
-            "Quel est l'historique des interventions de l'équipement SAN-LAB-2000 ?",
-            "Quels sont les tickets de maintenance ouverts actuellement ?",
-            "Préparer un ticket pour SAN-LAB-2000 : Alerte AL-04 capacité volume VOL-DB à 91 %, vérification tendance requise",
+            "Comment contrôler le fonctionnement d'une sonde lambda et quelles sont les causes fréquentes de panne ?",
+            "Quelles précautions de sécurité avant d'intervenir sur un ballast de phare au xénon ?",
+            "Quels sont les symptômes d'un compresseur de climatisation défaillant ?",
+            "Quel est l'historique des interventions du véhicule VEH-2000 ?",
+            "Quels sont les ordres de réparation ouverts actuellement ?",
+            "Préparer un ordre de réparation pour VEH-2000 : remplacement sonde lambda amont suite à défaut DTC",
         ]
         for i, ex in enumerate(examples):
             if ex_cols[i % 2].button(ex, key=f"ex_btn_{i}"):
@@ -230,25 +227,25 @@ def render_assistant_tab(rt: MaintiDocRuntime) -> None:
     if st.session_state.pending_ticket_draft:
         draft = st.session_state.pending_ticket_draft
         st.warning(
-            f"🛑 **Validation humaine requise** avant création du ticket sur `{draft['equipment_id']}` : "
+            f"🛑 **Validation humaine requise** avant création de l'ordre de réparation sur `{draft['equipment_id']}` : "
             f"**{draft['title']}** (priorité `{draft['priority']}`)."
         )
         c_ok, c_ko = st.columns(2)
-        if c_ok.button("✅ Confirmer explicitement la création du ticket (MCP)", key="chat_confirm_ticket", type="primary"):
+        if c_ok.button("✅ Confirmer explicitement la création (MCP)", key="chat_confirm_ticket", type="primary"):
             created = rt.confirm_ticket_creation(draft)
             st.session_state.pending_ticket_draft = None
             st.session_state.last_created_ticket = created
             if created.get("ok"):
                 t = created["ticket"]
-                st.success(f"Ticket **{t['ticket_id']}** enregistré via MCP (`status={created.get('status')}`).")
+                st.success(f"Ordre de réparation **{t['ticket_id']}** enregistré via MCP (`status={created.get('status')}`).")
             else:
                 st.error(f"Échec création MCP : {created.get('error')}")
         if c_ko.button("❌ Refuser et annuler ce brouillon", key="chat_cancel_ticket"):
             st.session_state.pending_ticket_draft = None
-            st.info("Brouillon annulé : aucun ticket n'a été créé.")
+            st.info("Brouillon annulé : aucun ordre de réparation n'a été créé.")
             st.rerun()
 
-    prompt = st.chat_input("Posez votre question juridique, sur l'historique ou les tickets...")
+    prompt = st.chat_input("Posez votre question automobile, sur l'historique ou les ordres de réparation...")
     if "prefill_question" in st.session_state and not prompt:
         prompt = st.session_state.pop("prefill_question")
 
@@ -262,12 +259,12 @@ def render_assistant_tab(rt: MaintiDocRuntime) -> None:
 
 
 def render_history_tab(rt: MaintiDocRuntime) -> None:
-    st.subheader("🗂️ Espace 3 — Historique des équipements (via MCP)")
+    st.subheader("🗂️ Espace 3 — Historique des véhicules (via MCP)")
     st.caption("Consultation en lecture seule via l'outil MCP `get_equipment_history()` sur la base de démonstration fictive.")
 
     equipments = rt.demo_db.list_equipment()
     eq_options = [e["equipment_id"] for e in equipments]
-    selected_eq = st.selectbox("Sélectionner un équipement SAN", options=eq_options, key="hist_eq_select")
+    selected_eq = st.selectbox("Sélectionner un véhicule", options=eq_options, key="hist_eq_select")
 
     if st.button("Consulter l'historique via MCP", type="primary", key="btn_fetch_history"):
         st.session_state["last_history_mcp"] = rt.mcp_client.get_equipment_history(selected_eq)
@@ -283,29 +280,35 @@ def render_history_tab(rt: MaintiDocRuntime) -> None:
         st.error(payload.get("error", "Erreur MCP inconnue"))
         return
 
-    eq = payload["equipment"]
+    eq = {
+        "equipment_id": payload.get("equipment_id", selected_eq),
+        "name": payload.get("name") or payload.get("equipment", ""),
+        "brand": payload.get("brand", ""),
+        "model": payload.get("model", ""),
+        "year": payload.get("year", ""),
+    }
     st.markdown(
-        f"**Équipement :** `{eq['equipment_id']}` — {eq['name']} | **Site :** {eq['site']} | "
-        f"**Contrôleurs :** {', '.join(eq['controllers'])} | **Fabrics :** {', '.join(eq['fabrics'])}"
+        f"**Véhicule :** `{eq['equipment_id']}` — {eq['name']} "
+        + (f"| **Marque/modèle :** {eq['brand']} {eq['model']} {eq['year']} " if eq["brand"] or eq["model"] else "")
     )
-    interventions = payload.get("interventions") or []
+    interventions = payload.get("history") or payload.get("interventions") or []
     if interventions:
         st.dataframe(pd.DataFrame(interventions), use_container_width=True, hide_index=True)
     else:
-        st.info("Aucune intervention enregistrée pour cet équipement dans la base de démonstration.")
+        st.info("Aucun événement enregistré pour ce véhicule dans la base de démonstration.")
 
 
 def render_tickets_tab(rt: MaintiDocRuntime) -> None:
-    st.subheader("🎫 Espace 4 — Tickets de maintenance (MCP + Validation humaine)")
+    st.subheader("🎫 Espace 4 — Ordres de réparation (MCP + Validation humaine)")
     st.caption(
-        "Consultation via `get_open_tickets()` et création contrôlée via `create_ticket(...)` "
-        "avec étape obligatoire de récapitulatif et confirmation humaine."
+        "Consultation via `get_open_tickets()` et création contrôlée avec étape obligatoire "
+        "de récapitulatif et confirmation humaine."
     )
 
     # 1. Consultation des tickets ouverts via MCP
     col_head, col_btn = st.columns([4, 1])
     with col_head:
-        st.markdown("#### Tickets actuellement ouverts (lecture MCP)")
+        st.markdown("#### Ordres de réparation actuellement ouverts (lecture MCP)")
     with col_btn:
         if st.button("🔄 Actualiser (MCP)", key="btn_refresh_tickets"):
             st.rerun()
@@ -329,26 +332,26 @@ def render_tickets_tab(rt: MaintiDocRuntime) -> None:
             tk = last["ticket"]
             if last.get("deduplicated"):
                 st.warning(
-                    f"♻️ Doublon évité : le ticket ouvert existant **{tk['ticket_id']}** a été conservé "
+                    f"♻️ Doublon évité : l'ordre de réparation existant **{tk['ticket_id']}** a été conservé "
                     "(aucune création en double)."
                 )
             else:
-                st.success(f"✅ Dernier ticket créé après validation humaine : **{tk['ticket_id']}** (`{tk['title']}`).")
+                st.success(f"✅ Dernier ordre de réparation créé après validation humaine : **{tk['ticket_id']}** (`{tk['title']}`).")
 
     st.divider()
-    # 2. Formulaire de préparation d'un ticket (étape 1 : brouillon, sans création)
-    st.markdown("#### Préparer un nouveau ticket de maintenance")
+    # 2. Formulaire de préparation d'un ordre de réparation (étape 1 : brouillon, sans création)
+    st.markdown("#### Préparer un nouvel ordre de réparation")
     equipments = [e["equipment_id"] for e in rt.demo_db.list_equipment()]
     with st.form("prepare_ticket_form"):
-        f_eq = st.selectbox("Équipement concerné *", options=equipments)
+        f_eq = st.selectbox("Véhicule concerné *", options=equipments)
         f_prio = st.selectbox("Priorité *", options=["low", "medium", "high", "critical"], index=1)
-        f_title = st.text_input("Titre court de l'intervention *", placeholder="Ex: Alerte AL-04 sur volume VOL-DB")
+        f_title = st.text_input("Titre court de l'intervention *", placeholder="Ex: Remplacement plaquettes de frein avant")
         f_desc = st.text_area(
             "Description détaillée / constats *",
-            placeholder="Ex: Seuil de capacité dépassé (91 %), analyse de tendance et libération d'espace à planifier.",
+            placeholder="Ex: Usure des plaquettes avant à 2 mm, contrôle du disque et purge du circuit de frein.",
         )
-        f_ev = st.text_input("Identifiants de preuves du manuel (optionnel, séparés par des virgules)",
-                             placeholder="Ex: P04-TAB01, AL-04")
+        f_ev = st.text_input("Références documentaires (optionnel, séparées par des virgules)",
+                             placeholder="Ex: AUTO-FRE-001:p3, P0420")
         submitted = st.form_submit_button("1️⃣ Préparer et afficher le récapitulatif (sans créer)")
 
     if submitted:
@@ -382,12 +385,12 @@ def render_tickets_tab(rt: MaintiDocRuntime) -> None:
         })
         if draft.get("potential_duplicate_ticket_id"):
             st.warning(
-                f"⚠️ Un ticket ouvert similaire existe déjà : **{draft['potential_duplicate_ticket_id']}**. "
-                "La prévention anti-doublon MCP bloquera une création redondante."
+                f"⚠️ Un ordre de réparation similaire existe déjà : **{draft['potential_duplicate_ticket_id']}**. "
+                "La prévention anti-doublon bloquera une création redondante."
             )
 
         b_yes, b_no = st.columns(2)
-        if b_yes.button("✅ Confirmer la création du ticket", type="primary", key="form_confirm_btn"):
+        if b_yes.button("✅ Confirmer la création", type="primary", key="form_confirm_btn"):
             res_create = rt.confirm_ticket_creation(draft)
             st.session_state.pending_ticket_draft = None
             st.session_state.last_created_ticket = res_create
@@ -398,9 +401,8 @@ def render_tickets_tab(rt: MaintiDocRuntime) -> None:
             st.rerun()
 
     with st.expander("📜 Journal de traçabilité des appels MCP de la session"):
-        if rt.mcp_client.traces:
-            st.dataframe(pd.DataFrame([t.to_dict() for t in rt.mcp_client.traces]),
-                         use_container_width=True, hide_index=True)
+        if rt.traces:
+            st.dataframe(pd.DataFrame(rt.traces), use_container_width=True, hide_index=True)
         else:
             st.caption("Aucun appel MCP enregistré dans cette session.")
 
@@ -410,12 +412,12 @@ def main() -> None:
     rt = get_runtime()
     render_sidebar(rt)
 
-    st.title("🛠️ MaintiDoc — Assistant RAG multimodal & agentique (droit marocain)")
+    st.title("� MaintiDoc Automobile — Assistant RAG multimodal & agentique")
     t1, t2, t3, t4 = st.tabs([
         "📄 1. Documents",
         "🤖 2. Assistant documentaire",
-        "🗂️ 3. Historique équipements",
-        "🎫 4. Tickets de maintenance",
+        "🗂️ 3. Historique véhicules",
+        "🎫 4. Ordres de réparation",
     ])
     with t1:
         render_documents_tab(rt)
