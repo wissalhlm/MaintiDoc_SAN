@@ -16,8 +16,8 @@ ALLOWED_TOOL_ROLES = {"admin", "technician", "technicien", "chef_atelier"}
 
 _EQUIPMENT_RE = re.compile(r"\b(?:VEH[-_ ]?\d{3,4}|VEHICULE[-_ ]?\d{3,4}|SAN[-_ ]?LAB[-_ ]?\d{4})\b", re.IGNORECASE)
 _TICKET_LIST_RE = re.compile(
-    r"\b(tickets?|interventions?)\b[^.?!]*\b(ouverts?|en cours|actifs?|en attente|maintenance|pending)\b"
-    r"|\b(ouverts?|en cours|actifs?|en attente)\b[^.?!]*\b(tickets?|interventions?)\b",
+    r"\b(tickets?|interventions?|ordres?\s+de\s+r[ée]paration|repair\s+orders?)\b[^.?!]*\b(ouverts?|en cours|actifs?|en attente|maintenance|pending|open)\b"
+    r"|\b(ouverts?|en cours|actifs?|en attente|open)\b[^.?!]*\b(tickets?|interventions?|ordres?\s+de\s+r[ée]paration|repair\s+orders?)\b",
     re.IGNORECASE,
 )
 _TICKET_CREATE_RE = re.compile(

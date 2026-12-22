@@ -1,0 +1,50 @@
+{
+  "created_at": "2026-12-22T10:54:02.042566+00:00",
+  "mode": "reranker_step6_eval",
+  "adapted_model_path": "C:\\Users\\1Travlog\\OneDrive - Ecole Marocaine des Sciences de l'Ingénieur\\Bureau\\MaintiDoc_SAN\\storage\\models\\reranker_san",
+  "comparison": {
+    "summary": {
+      "sans_reranker": {
+        "recall@5": 0.851,
+        "ndcg@5": 0.8016,
+        "mrr@10": 0.8725,
+        "n": 17
+      },
+      "origine": {
+        "recall@5": 0.7922,
+        "ndcg@5": 0.7638,
+        "mrr@10": 0.8627,
+        "n": 17
+      },
+      "adapte": {
+        "recall@5": 0.8216,
+        "ndcg@5": 0.803,
+        "mrr@10": 0.9118,
+        "n": 17
+      }
+    },
+    "errors": [],
+    "regressions": [],
+    "num_test_questions": 17
+  },
+  "train_stats": {
+    "queries": 23,
+    "positives": 46,
+    "negatives": 69,
+    "hard_negatives": 24,
+    "total_pairs": 115
+  },
+  "val_stats": {
+    "queries": 8,
+    "positives": 16,
+    "negatives": 24,
+    "hard_negatives": 0,
+    "total_pairs": 40
+  },
+  "fit_pairs": 115,
+  "epochs": 2,
+  "batch_size": 8,
+  "learning_rate": 2e-05,
+  "note": "Entrainement reel effectue (2 epochs, AdamW 2e-5) sur 115 paires train+val, split strict par document. Eval 3 voies sur 17 questions test.",
+  "mlflow_logged": true
+}
