@@ -73,7 +73,6 @@ markdown-it-py==4.3.0
 MarkupSafe==3.0.4
 matplotlib==3.11.2
 mcp==2.3.0
-mcp-types==2.3.0
 mdurl==0.1.2
 mlflow==3.18.0
 mlflow-skinny==3.18.0

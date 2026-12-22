@@ -1800,6 +1800,33 @@ def _dashboard_page(user: AuthenticatedUser) -> None:
         st.markdown(_metric("Utilisateur", user.role.value.upper(), user.username),
                     unsafe_allow_html=True)
 
+    # ---- Monitoring minimal : métriques runtime API (metrics.jsonl) ---------
+    metrics_path = Path(os.getenv("MAINTIDOC_METRICS_PATH", "storage/metrics.jsonl"))
+    if metrics_path.exists():
+        import json as _json
+        rows = []
+        for line in metrics_path.read_text(encoding="utf-8").splitlines()[-500:]:
+            try:
+                rows.append(_json.loads(line))
+            except _json.JSONDecodeError:
+                continue
+        if rows:
+            lat = sorted(float(r["latency_s"]) for r in rows if r.get("latency_s") is not None)
+            p95 = lat[min(len(lat) - 1, int(0.95 * (len(lat) - 1)))] if lat else 0.0
+            by_status: dict[str, int] = {}
+            for r in rows:
+                by_status[str(r.get("status"))] = by_status.get(str(r.get("status")), 0) + 1
+            denied = sum(1 for r in rows if r.get("access_denied"))
+            errs = by_status.get("error", 0)
+            _section("Monitoring API")
+            mc1, mc2, mc3, mc4 = st.columns(4)
+            mc1.markdown(_metric("Requêtes", str(len(rows)), "API /v1/ask + /v1/approve"), unsafe_allow_html=True)
+            mc2.markdown(_metric("Latence médiane", f"{lat[len(lat)//2]:.2f}s" if lat else "—",
+                                 f"p95 = {p95:.2f}s"), unsafe_allow_html=True)
+            mc3.markdown(_metric("Refus d'accès", str(denied), "réponses sans preuve"), unsafe_allow_html=True)
+            mc4.markdown(_metric("Erreurs", str(errs), "statut error"), unsafe_allow_html=True)
+            st.caption("Statuts : " + ", ".join(f"{k}={v}" for k, v in sorted(by_status.items())))
+
     col_l, col_r = st.columns([1, 1.4])
 
     with col_l:

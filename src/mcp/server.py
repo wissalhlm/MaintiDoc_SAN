@@ -16,10 +16,12 @@ Données : base SQLite fictive (src/mcp/demo_db.py), seed déterministe.
 """
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import os
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -40,6 +42,10 @@ DESC_MIN, DESC_MAX = 10, 4000
 
 mcp = MCPServer("maintidoc-automobile")
 
+# Identité en mode HTTP (streamable-http) : injectée par requête via en-têtes.
+_CTX_USER_ID: contextvars.ContextVar[str] = contextvars.ContextVar("mcp_user_id", default="")
+_CTX_USER_ROLES: contextvars.ContextVar[str] = contextvars.ContextVar("mcp_user_roles", default="")
+
 
 def _env(name: str, default: str = "") -> str:
     return os.getenv(name, default)
@@ -51,12 +57,12 @@ def _db() -> DemoDB:
 
 
 def _caller_roles() -> set[str]:
-    raw = _env("MAINTIDOC_MCP_USER_ROLES") or _env("MAINTIDOC_MCP_USER_ROLE")
+    raw = _CTX_USER_ROLES.get() or _env("MAINTIDOC_MCP_USER_ROLES") or _env("MAINTIDOC_MCP_USER_ROLE")
     return {r.strip().lower() for r in raw.replace(";", ",").split(",") if r.strip()}
 
 
 def _caller_id() -> str:
-    return _env("MAINTIDOC_MCP_USER_ID") or _env("MAINTIDOC_MCP_USER") or ""
+    return _CTX_USER_ID.get() or _env("MAINTIDOC_MCP_USER_ID") or _env("MAINTIDOC_MCP_USER") or ""
 
 
 def _audit(tool: str, mode: str, status: str, vehicle_id: str = "", content_sha: str = "",
@@ -224,5 +230,72 @@ def create_repair_order(vehicle_id: str, title: str, description: str,
     })
 
 
+try:
+    from starlette.responses import JSONResponse
+
+    @mcp.custom_route("/healthz", methods=["GET"])
+    async def _healthz(request):  # noqa: ANN001, ANN202
+        return JSONResponse({"status": "ok", "service": "maintidoc-mcp"})
+except Exception:  # noqa: BLE001 - healthz optionnel selon version du SDK
+    pass
+
+
+# --------------------------------------------------------------------------
+# Point d'entrée : stdio (défaut) ou streamable-http (déploiement Docker).
+# En HTTP, l'identité voyage dans les en-têtes x-mcp-user-id / x-mcp-user-roles
+# (une session MCP = un utilisateur) ; le RBAC reste côté serveur.
+# --------------------------------------------------------------------------
+
+def _identity_middleware(app):
+    """ASGI middleware : propage l'identité HTTP vers les contextvars MCP."""
+    async def wrapped(scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+            uid = headers.get("x-mcp-user-id", "")
+            uroles = headers.get("x-mcp-user-roles", "")
+            if uid or uroles:
+                tok_id = _CTX_USER_ID.set(uid)
+                tok_roles = _CTX_USER_ROLES.set(uroles)
+                try:
+                    await app(scope, receive, send)
+                    return
+                finally:
+                    _CTX_USER_ID.reset(tok_id)
+                    _CTX_USER_ROLES.reset(tok_roles)
+        await app(scope, receive, send)
+    return wrapped
+
+
+def _serve_http(host: str, port: int) -> None:
+    import uvicorn
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    # Réseau interne Docker : autoriser les noms de services + localhost.
+    security = TransportSecuritySettings(
+        allowed_hosts=["mcp", "mcp:8000", "localhost", "127.0.0.1", "api", "ui",
+                       "host.docker.internal", "*"],
+        allowed_origins=["*"],
+    )
+    app = mcp.streamable_http_app(
+        streamable_http_path="/mcp", json_response=True, stateless_http=True,
+        transport_security=security,
+    )
+    uvicorn.run(_identity_middleware(app), host=host, port=port, log_level="info")
+
+
+def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Serveur MCP MaintiDoc automobile.")
+    parser.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args()
+    if args.transport == "streamable-http":
+        _serve_http(args.host, args.port)
+    else:
+        mcp.run()
+
+
 if __name__ == "__main__":
-    mcp.run()
+    main()

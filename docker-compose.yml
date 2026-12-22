@@ -1,35 +1,145 @@
 services:
-  maintidoc:
-    build: .
-    container_name: maintidoc-san
+  # ---------------------------------------------------------------- Qdrant --
+  qdrant:
+    image: qdrant/qdrant:v1.13.6
+    container_name: maintidoc-qdrant
     ports:
-      - "8501:8501"
+      - "6333:6333"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/6333 && echo ok'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  # ------------------------------------------------------------- MCP (HTTP) --
+  mcp:
+    build: .
+    container_name: maintidoc-mcp
+    entrypoint: ["python", "src/mcp/server.py", "--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8000"]
     environment:
-      # Ollama reste externe : ne pas embarquer le modèle dans l'image.
+      MAINTIDOC_MCP_DB_PATH: /data/demo.db
+      MAINTIDOC_APPROVAL_HMAC_SECRET: ${MAINTIDOC_APPROVAL_HMAC_SECRET:-dev-secret-change-me}
+    volumes:
+      - mcp-data:/data
+    ports:
+      - "8001:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/healthz',timeout=5)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  # ------------------------------------------------------------------ API ---
+  api:
+    build: .
+    container_name: maintidoc-api
+    entrypoint: ["uvicorn", "src.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      MAINTIDOC_QDRANT_URL: http://qdrant:6333
+      MAINTIDOC_MCP_URL: http://mcp:8000/mcp
       MAINTIDOC_OLLAMA_HOST: http://host.docker.internal:11434
       MAINTIDOC_LLM_MODEL: qwen3-vl:4b-instruct
       MAINTIDOC_VISION_LLM_MODEL: qwen3-vl:4b-instruct
-      MAINTIDOC_LLM_THINK: "false"
-      MAINTIDOC_MLFLOW_TRACKING_URI: file:/app/mlruns
+      MAINTIDOC_APPROVAL_HMAC_SECRET: ${MAINTIDOC_APPROVAL_HMAC_SECRET:-dev-secret-change-me}
+      MAINTIDOC_MLFLOW_TRACKING_URI: http://mlflow:5000
       MAINTIDOC_MLFLOW_EXPERIMENT: maintidoc-rag
-      MAINTIDOC_AGENT_TOOLS_ENABLED: "true"
-      MAINTIDOC_MCP_MAX_TOOL_CALLS: "3"
-      # Provisioning auth : définir ces variables pour éviter les identifiants générés.
+      MAINTIDOC_METRICS_PATH: /app/storage/metrics.jsonl
       MAINTIDOC_ADMIN_PASSWORD: ${MAINTIDOC_ADMIN_PASSWORD:-}
       MAINTIDOC_TECH_PASSWORD: ${MAINTIDOC_TECH_PASSWORD:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - maintidoc-storage:/app/storage
-      - maintidoc-mlruns:/app/mlruns
+      - ./storage:/app/storage
+    ports:
+      - "8000:8000"
+    depends_on:
+      qdrant:
+        condition: service_healthy
+      mcp:
+        condition: service_healthy
+      mlflow:
+        condition: service_started
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=5)"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/health',timeout=5)"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
       start_period: 60s
     restart: unless-stopped
 
+  # ------------------------------------------------------------ Interface ---
+  ui:
+    build: .
+    container_name: maintidoc-ui
+    environment:
+      MAINTIDOC_QDRANT_URL: http://qdrant:6333
+      MAINTIDOC_MCP_URL: http://mcp:8000/mcp
+      MAINTIDOC_API_URL: http://api:8000
+      MAINTIDOC_OLLAMA_HOST: http://host.docker.internal:11434
+      MAINTIDOC_LLM_MODEL: qwen3-vl:4b-instruct
+      MAINTIDOC_VISION_LLM_MODEL: qwen3-vl:4b-instruct
+      MAINTIDOC_APPROVAL_HMAC_SECRET: ${MAINTIDOC_APPROVAL_HMAC_SECRET:-dev-secret-change-me}
+      MAINTIDOC_MLFLOW_TRACKING_URI: http://mlflow:5000
+      MAINTIDOC_MLFLOW_EXPERIMENT: maintidoc-rag
+      MAINTIDOC_ADMIN_PASSWORD: ${MAINTIDOC_ADMIN_PASSWORD:-}
+      MAINTIDOC_TECH_PASSWORD: ${MAINTIDOC_TECH_PASSWORD:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./storage:/app/storage
+    ports:
+      - "8501:8501"
+    depends_on:
+      qdrant:
+        condition: service_healthy
+      mcp:
+        condition: service_healthy
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8501/_stcore/health',timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- MLflow --
+  mlflow:
+    build: .
+    container_name: maintidoc-mlflow
+    entrypoint: ["python", "-m", "mlflow", "server", "--backend-store-uri", "sqlite:////mlruns/mlflow.db", "--artifacts-destination", "/mlruns/artifacts", "--host", "0.0.0.0", "--port", "5000"]
+    environment:
+      MLFLOW_ALLOW_FILE_STORE: "true"
+    volumes:
+      - mlruns:/mlruns
+    ports:
+      - "5000:5000"
+    restart: unless-stopped
+
+  # ------------------------------------------------------- Telegram (option) --
+  telegram:
+    build: .
+    container_name: maintidoc-telegram
+    profiles: ["telegram"]
+    entrypoint: ["python", "-m", "src.telegram.bot"]
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      MAINTIDOC_API_URL: http://api:8000
+      MAINTIDOC_TELEGRAM_USER_ID: ${MAINTIDOC_TELEGRAM_USER_ID:-telegram-user}
+      MAINTIDOC_TELEGRAM_ROLES: ${MAINTIDOC_TELEGRAM_ROLES:-technicien}
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
+
 volumes:
-  maintidoc-storage:
-  maintidoc-mlruns:
+  qdrant-data:
+  mcp-data:
+  mlruns:

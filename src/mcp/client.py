@@ -47,16 +47,40 @@ class MaintiDocMCPClient:
 
     def __init__(self, user_id: str = "", roles: list[str] | tuple[str, ...] | None = None,
                  server_script: str | Path | None = None,
-                 db_path: str | Path | None = None, secret: str | None = None):
+                 db_path: str | Path | None = None, secret: str | None = None,
+                 url: str | None = None):
         self.user_id = (user_id or "anonymous").strip()
         self.roles = [r.strip().lower() for r in (roles or []) if r and r.strip()]
         self.server_script = Path(server_script) if server_script else SERVER_SCRIPT
         self.db_path = Path(db_path) if db_path else None
         self.secret = secret
+        # Mode HTTP (déploiement) : MAINTIDOC_MCP_URL prime sur le stdio local.
+        self.url = (url or os.getenv("MAINTIDOC_MCP_URL", "") or "").strip() or None
 
     # ------------------------------------------------------------ session
     @asynccontextmanager
+    async def _session_http(self):
+        """Session streamable-http : identité propagée par en-têtes par requête."""
+        import httpx2
+        from mcp.client.streamable_http import streamable_http_client
+
+        headers = {
+            "x-mcp-user-id": self.user_id,
+            "x-mcp-user-roles": ",".join(self.roles),
+        }
+        async with httpx2.AsyncClient(headers=headers, timeout=30.0) as http:
+            async with streamable_http_client(self.url, http_client=http) as streams:
+                read, write = streams[0], streams[1]
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    yield session
+
+    @asynccontextmanager
     async def _session(self):
+        if self.url:
+            async with self._session_http() as session:
+                yield session
+            return
         env = _env_passthrough()
         env["MAINTIDOC_MCP_USER_ID"] = self.user_id
         env["MAINTIDOC_MCP_USER_ROLES"] = ",".join(self.roles)
