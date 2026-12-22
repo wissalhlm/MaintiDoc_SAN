@@ -3,17 +3,17 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from pathlib import Path
 from typing import Any, Sequence
 
 from config.settings import Settings
 from src.common.exceptions import SecurityError
-from src.mcp.equipment_tools import get_equipment_history, get_open_tickets
-from src.mcp.ticket_tools import CreateTicketInput, prepare_ticket
+from src.mcp.client import MaintiDocMCPClient
 from src.security.audit_logger import AuditLogger
 
-ALLOWED_TOOL_ROLES = {"admin", "technician"}
+ALLOWED_TOOL_ROLES = {"admin", "technician", "technicien", "chef_atelier"}
 
-_EQUIPMENT_RE = re.compile(r"\bSAN-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*\b", re.IGNORECASE)
+_EQUIPMENT_RE = re.compile(r"\b(?:VEH[-_ ]?\d{3,4}|VEHICULE[-_ ]?\d{3,4}|SAN[-_ ]?LAB[-_ ]?\d{4})\b", re.IGNORECASE)
 _TICKET_LIST_RE = re.compile(
     r"\b(tickets?|interventions?)\b[^.?!]*\b(ouverts?|en cours|actifs?|en attente|maintenance|pending)\b"
     r"|\b(ouverts?|en cours|actifs?|en attente)\b[^.?!]*\b(tickets?|interventions?)\b",
@@ -28,7 +28,12 @@ _TICKET_TOPIC_RE = re.compile(r"\b(ticket|panne|surchauffe|anomalie|problème|pr
 
 
 def _equipment_ids(question: str) -> list[str]:
-    return sorted({m.group(0).upper() for m in _EQUIPMENT_RE.finditer(question)})
+    ids = []
+    for m in _EQUIPMENT_RE.finditer(question):
+        raw = re.sub(r"[\s_]+", "-", m.group(0).upper())
+        raw = raw.replace("VEHICULE", "VEH").replace("SANLAB", "SAN-LAB")
+        ids.append(raw)
+    return sorted(set(ids))
 
 
 def _priority(question: str) -> str:
@@ -65,28 +70,28 @@ def plan_tools(question: str, roles: Sequence[str] | None, settings: Settings) -
     wants_history = bool(_HISTORY_RE.search(lowered)) or bool(equipment_ids and any(w in lowered for w in ("état", "etat", "panne", "anomalie")))
 
     if wants_history and equipment_ids:
-        for equipment_id in equipment_ids[:2]:
-            tools.append({"name": "get_equipment_history", "args": {"equipment_id": equipment_id}})
+        for vehicle_id in equipment_ids[:2]:
+            tools.append({"name": "get_vehicle_history", "args": {"vehicle_id": vehicle_id}})
 
     if wants_ticket_list:
         tools.append({
-            "name": "get_open_tickets",
-            "args": {"equipment_id": equipment_ids[0] if equipment_ids else None, "status": None},
+            "name": "get_open_repair_orders",
+            "args": {"vehicle_id": equipment_ids[0] if equipment_ids else ""},
         })
 
     if wants_ticket_create:
-        equipment_id = equipment_ids[0] if equipment_ids else None
+        vehicle_id = equipment_ids[0] if equipment_ids else ""
         title = re.sub(r"\s+", " ", q).strip()[:120] or "Demande agent"
         description = q[:1000]
         tools.append({
-            "name": "prepare_ticket",
+            "name": "prepare_repair_order",
             "args": {
-                "equipment_id": equipment_id,
+                "vehicle_id": vehicle_id,
                 "title": title,
                 "description": description,
                 "priority": _priority(q),
                 "evidence_refs": [],
-                "idempotency_key": _idempotency_key(equipment_id or "unknown", title, description),
+                "idempotency_key": _idempotency_key(vehicle_id or "unknown", title, description),
             },
         })
 
@@ -106,25 +111,52 @@ def _roles_allowed(roles: Sequence[str] | None) -> bool:
     return bool({str(r).lower() for r in roles or []} & ALLOWED_TOOL_ROLES)
 
 
-def _call_tool(spec: dict[str, Any], settings: Settings, actor: str) -> Any:
+def _mcp_client(settings: Settings, actor: str, roles: Sequence[str] | None) -> MaintiDocMCPClient:
+    """Client MCP stdio : identité et rôles de l'appelant injectés côté serveur."""
+    db_path = Path(settings.mcp_data_dir) / "maintidoc_demo.db" if getattr(settings, "mcp_data_dir", None) else None
+    return MaintiDocMCPClient(
+        user_id=actor,
+        roles=list(roles or []),
+        db_path=db_path,
+        secret=getattr(settings, "approval_hmac_secret", "") or None,
+    )
+
+
+def _call_tool(spec: dict[str, Any], settings: Settings, actor: str,
+               client: MaintiDocMCPClient, roles: Sequence[str] | None) -> Any:
     name = spec.get("name")
     args = dict(spec.get("args") or {})
-    if name == "get_equipment_history":
-        return get_equipment_history(args["equipment_id"], settings=settings)
-    if name == "get_open_tickets":
-        return get_open_tickets(args.get("equipment_id"), args.get("status"), settings=settings)
-    if name == "prepare_ticket":
-        if not args.get("equipment_id"):
-            raise SecurityError("Équipement non identifié : impossible de préparer le ticket.")
-        payload = CreateTicketInput(
-            equipment_id=args["equipment_id"],
-            title=args["title"],
-            description=args["description"],
-            priority=args.get("priority") or "medium",
-            evidence_refs=args.get("evidence_refs") or [],
-            idempotency_key=args.get("idempotency_key"),
-        )
-        return prepare_ticket(payload, created_by=actor, settings=settings)
+    if name == "get_vehicle_history":
+        return client.get_vehicle_history(args.get("vehicle_id") or args.get("equipment_id") or "")
+    if name == "get_open_repair_orders":
+        return client.get_open_repair_orders(args.get("vehicle_id") or args.get("equipment_id") or "")
+    if name == "prepare_repair_order":
+        # Brouillon local uniquement : la création réelle exige un jeton
+        # d'approbation humaine (create_repair_order côté serveur MCP).
+        vehicle_id = (args.get("vehicle_id") or args.get("equipment_id") or "").strip().upper()
+        if not vehicle_id:
+            raise SecurityError("Véhicule non identifié : impossible de préparer l'ordre de réparation.")
+        title = (args.get("title") or "").strip()
+        description = (args.get("description") or "").strip()
+        if len(title) < 3 or len(description) < 10:
+            raise SecurityError("Titre ou description trop court pour un ordre de réparation.")
+        import hashlib
+        draft_id = "DRAFT-" + hashlib.sha256(
+            f"{vehicle_id}|{title}|{description}".encode("utf-8")
+        ).hexdigest()[:12].upper()
+        return {
+            "ok": True,
+            "status": "pending_approval",
+            "draft_id": draft_id,
+            "vehicle_id": vehicle_id,
+            "title": title,
+            "description": description,
+            "priority": args.get("priority") or "medium",
+            "evidence_refs": args.get("evidence_refs") or [],
+            "idempotency_key": args.get("idempotency_key"),
+            "created_by": actor,
+            "note": "Brouillon uniquement — création réelle après approbation humaine via create_repair_order (jeton HMAC).",
+        }
     raise SecurityError(f"Outil MCP inconnu : {name}")
 
 
@@ -142,10 +174,11 @@ def execute_tools(planned: Sequence[dict[str, Any]], settings: Settings,
         return results
 
     results: list[dict[str, Any]] = []
+    client = _mcp_client(settings, actor, roles)
     for spec in planned:
         name = spec.get("name")
         try:
-            data = _call_tool(spec, settings, actor)
+            data = _call_tool(spec, settings, actor, client, roles)
             result = {"tool": name, "ok": True, "data": data}
         except Exception as exc:  # noqa: BLE001 - on isole chaque outil
             result = {"tool": name, "ok": False, "error": str(exc)}

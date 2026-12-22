@@ -21,7 +21,8 @@ AMBIGUOUS_PATTERNS = [
 ]
 _DOC_MIXED_RE = re.compile(
     r"\b(manuel|proc[ée]dure|sch[ée]ma|figure|que signifie|signification|comment v[ée]rifier|tableau|page|selon le|"
-    r"loi|article|droit|juridique|code|contrat|dahir|decret|constitution)\b",
+    r"guide|documentation|diagnostic|sympt[oô]me|phare|projecteur|sonde|capteur|compresseur|[ée]chappement|"
+    r"faisceau|frein|radiateur|calculateur)\b",
     re.IGNORECASE,
 )
 
@@ -36,7 +37,7 @@ def _is_pure_operational_query(state: AgentState, tool_results: list[dict[str, A
     if not agent_tools.has_successful_tools(tool_results):
         return False
     # Si la requête porte sur un ticket de préparation, répondre directement sans LLM.
-    if any(r.get("tool") == "prepare_ticket" and r.get("ok") for r in tool_results):
+    if any(r.get("tool") == "prepare_repair_order" and r.get("ok") for r in tool_results):
         return True
     if state.get("user_images") or (state.get("visual_query") or "").strip():
         return False
@@ -51,30 +52,36 @@ def _format_mcp_answer(tool_results: list[dict[str, Any]]) -> str:
             continue
         tool = res.get("tool")
         data = res.get("data")
-        if tool == "get_equipment_history" and isinstance(data, dict):
-            eq_id = data.get("equipment_id", "?")
-            eq_name = data.get("equipment") or eq_id
-            events = data.get("history") or []
-            lines = [f"**Historique de `{eq_id}` ({eq_name})** — {len(events)} événement(s) *(données simulées MCP)* :"]
+        if not isinstance(data, dict):
+            continue
+        if tool == "get_vehicle_history":
+            eq_id = data.get("vehicle_id") or data.get("equipment_id") or (data.get("vehicle") or {}).get("vehicle_id", "?")
+            vehicle = data.get("vehicle") or {}
+            eq_name = f"{vehicle.get('brand', '')} {vehicle.get('model', '')}".strip() or eq_id
+            events = data.get("interventions") or data.get("history") or []
+            lines = [f"**Historique de `{eq_id}` ({eq_name})** — {len(events)} intervention(s) *(données fictives MCP)* :"]
             for ev in events[:10]:
-                lines.append(f"- `{ev.get('event_id', '')}` ({ev.get('occurred_at', '')[:10]}) [{ev.get('severity', 'info')}] : {ev.get('summary', '')}")
+                lines.append(f"- `{ev.get('event_id', '')}` ({str(ev.get('occurred_at', ''))[:10]}) [{ev.get('severity', 'info')}] : {ev.get('summary', '')}")
             if not events:
-                lines.append("- Aucun événement enregistré.")
+                lines.append("- Aucune intervention enregistrée.")
             sections.append("\n".join(lines))
-        elif tool == "get_open_tickets" and isinstance(data, list):
-            lines = [f"**Tickets de maintenance ouverts ({len(data)})** *(données simulées MCP)* :"]
-            for t in data[:15]:
+        elif tool == "get_open_repair_orders":
+            orders = data.get("orders") or data.get("tickets") or []
+            lines = [f"**Ordres de réparation ouverts ({len(orders)})** *(données fictives MCP)* :"]
+            for t in orders[:15]:
+                oid = t.get("order_id") or t.get("ticket_id")
+                vid = t.get("vehicle_id") or t.get("equipment_id")
                 lines.append(
-                    f"- **{t.get('ticket_id')}** (`{t.get('equipment_id')}`, priorité `{t.get('priority')}`, "
+                    f"- **{oid}** (`{vid}`, priorité `{t.get('priority')}`, "
                     f"statut `{t.get('status')}`) : {t.get('title')}"
                 )
-            if not data:
-                lines.append("- Aucun ticket ouvert actuellement.")
+            if not orders:
+                lines.append("- Aucun ordre de réparation ouvert actuellement.")
             sections.append("\n".join(lines))
-        elif tool == "prepare_ticket" and isinstance(data, dict):
+        elif tool == "prepare_repair_order":
             sections.append(
-                f"**Brouillon de ticket préparé : `{data.get('ticket_id')}`** *(statut `{data.get('status')}` — validation humaine requise, aucune création réelle)* :\n"
-                f"- **Équipement :** `{data.get('equipment_id')}`\n"
+                f"**Brouillon d'ordre de réparation préparé : `{data.get('draft_id')}`** *(statut `{data.get('status')}` — validation humaine requise, aucune création réelle)* :\n"
+                f"- **Véhicule :** `{data.get('vehicle_id')}`\n"
                 f"- **Titre :** {data.get('title')}\n"
                 f"- **Priorité :** `{data.get('priority')}`\n"
                 f"- **Clé d'idempotence :** `{data.get('idempotency_key', '-')}`"
@@ -83,10 +90,11 @@ def _format_mcp_answer(tool_results: list[dict[str, Any]]) -> str:
 
 
 class AgentRuntime:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, retriever: "Retriever | None" = None,
+                 generator: "ResponseGenerator | None" = None):
         self.settings = settings
-        self.retriever = Retriever(settings)
-        self.generator = ResponseGenerator(settings)
+        self.retriever = retriever or Retriever(settings)
+        self.generator = generator or ResponseGenerator(settings)
 
     def close(self) -> None:
         self.retriever.close()
@@ -110,12 +118,12 @@ def analyze_question(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]
             "question": question,
             "visual_query": visual_query,
             "needs_clarification": True,
-            "clarification_question": "Pouvez-vous préciser la loi, l'article, le document ou la page concernée ?",
+            "clarification_question": "Pouvez-vous préciser le document, la page, le composant ou le code défaut concerné ?",
             "status": "needs_clarification",
             "answer": GeneratedAnswer(
                 status=AnswerStatus.NEEDS_CLARIFICATION,
                 answer="La question est trop ambiguë pour être documentaire.",
-                clarification_question="Pouvez-vous préciser la loi, l'article, le document ou la page concernée ?",
+                clarification_question="Pouvez-vous préciser le document, la page, le composant ou le code défaut concerné ?",
                 uncertainties=["Clarification requise avant recherche."],
             ),
             "steps": steps,
@@ -187,17 +195,25 @@ def rewrite_query(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
     orig = (state.get("question") or "").strip()
     q_low = orig.lower()
     hints: list[str] = []
-    if any(w in q_low for w in ("loi", "article", "code", "droit", "juridique", "dahir", "decret", "constitution")):
-        hints.append("texte juridique loi article code dahir décret disposition légale")
-    if any(w in q_low for w in ("travail", "contrat", "employeur", "salaire", "licenciement")):
-        hints.append("code du travail contrat de travail durée du travail")
-    if any(w in q_low for w in ("famille", "mariage", "divorce", "succession", "heritier")):
-        hints.append("code de la famille mariage divorce succession")
-    if any(w in q_low for w in ("immobilier", "foncier", "propriete", "bail", "expropriation")):
-        hints.append("droit immobilier foncier propriété bail expropriation")
-    if any(w in q_low for w in ("ticket", "intervention", "incident", "historique")):
-        hints.append("ticket maintenance incident intervention")
-    rewritten = f"{orig} {' '.join(hints)}".strip() if hints else f"{orig} droit marocain texte juridique"
+    if any(w in q_low for w in ("phare", "projecteur", "xenon", "xénon", "led", "ballast", "ampoule", "eclairage", "éclairage", "feu")):
+        hints.append("phare projecteur xénon ballast LED éclairage faisceau lumineux")
+    if any(w in q_low for w in ("sonde", "lambda", "capteur", "abs", "oscillogramme")):
+        hints.append("sonde lambda capteur ABS oscillogramme mesure multimètre")
+    if any(w in q_low for w in ("clim", "compresseur", "frigorifique", "refrigerant", "réfrigérant", "r134a", "r1234yf")):
+        hints.append("climatisation compresseur frigorigène R-134a R-1234yf condenseur évaporateur")
+    if any(w in q_low for w in ("echappement", "échappement", "fap", "catalyseur", "scr", "adblue", "egr")):
+        hints.append("échappement FAP catalyseur SCR AdBlue post-traitement")
+    if any(w in q_low for w in ("refroidissement", "radiateur", "thermostat", "purge")):
+        hints.append("refroidissement moteur radiateur thermostat liquide de refroidissement")
+    if any(w in q_low for w in ("frein", "disque", "plaquette", "plaquettes", "étrier", "etrie")):
+        hints.append("freinage disque de frein plaquettes étrier liquide de frein")
+    if any(w in q_low for w in ("faisceau", "fusible", "boîtier", "boitier", "connecteur", "calculateur", "schéma", "schema", "hdi", "molex", "relais")):
+        hints.append("faisceau électrique fusible boîtier connecteur calculateur schéma câblage")
+    if any(w in q_low for w in ("voyant", "alerte", "alarme", "defaut", "défaut", "panne", "symptôme", "symptome", "diagnostic", "dtc")):
+        hints.append("voyant alerte défaut diagnostic code défaut DTC panne")
+    if any(w in q_low for w in ("ticket", "intervention", "incident", "historique", "vehicule", "véhicule", "reparation", "réparation")):
+        hints.append("ticket intervention véhicule historique ordre de réparation")
+    rewritten = f"{orig} {' '.join(hints)}".strip() if hints else f"{orig} documentation technique automobile diagnostic maintenance"
     return {
         "rewritten_question": rewritten,
         "steps": _step(state, f"réécriture contrôlée de requête (tentative {int(state.get('attempts', 0)) + 1})"),
@@ -229,15 +245,24 @@ def retrieve_evidence(state: AgentState, runtime: AgentRuntime) -> dict[str, Any
             return {"retrieval": result, "selected": [], "images": [], "attempts": attempts,
                     "timings_ms": timings, "status": "retrieved", "steps": steps}
         # Hors-sujet rapide : si le score max est quasi nul, on évite le LLM.
-        max_score = max((getattr(c, "score", 0.0) or 0.0 for c in (result.candidates if hasattr(result, "candidates") else [])), default=0.0)
-        if max_score < 0.01 and not state.get("user_images"):
+        pool = list(getattr(result, "text_candidates", None) or []) + list(getattr(result, "image_candidates", None) or [])
+
+        def _cand_score(c: Any) -> float:
+            for attr in ("rerank_score", "text_score", "image_score", "rrf_score"):
+                val = getattr(c, attr, None)
+                if val is not None:
+                    return float(val)
+            return 0.0
+
+        max_score = max((_cand_score(c) for c in pool), default=0.0)
+        if pool and max_score < 0.01 and not state.get("user_images"):
             return {
                 "retrieval": result, "selected": [], "images": [], "attempts": attempts,
                 "timings_ms": timings, "status": "insufficient_evidence",
                 "answer": GeneratedAnswer(
                     status=AnswerStatus.INSUFFICIENT_EVIDENCE,
                     answer="Aucun document du corpus ne traite ce sujet.",
-                    uncertainties=["Aucune correspondance trouvée dans les documents juridiques autorisés."],
+                    uncertainties=["Aucune correspondance trouvée dans les documents automobiles autorisés."],
                 ),
                 "steps": steps,
             }
@@ -259,7 +284,7 @@ def retrieve_evidence(state: AgentState, runtime: AgentRuntime) -> dict[str, Any
             "status": "insufficient_evidence",
             "answer": GeneratedAnswer(
                 status=AnswerStatus.INSUFFICIENT_EVIDENCE,
-                answer="Aucune preuve pertinente n'a été trouvée dans les documents juridiques autorisés.",
+                answer="Aucune preuve pertinente n'a été trouvée dans les documents automobiles autorisés.",
                 uncertainties=["Le corpus ne contient pas d'information suffisante pour répondre."],
             ),
             "steps": steps,

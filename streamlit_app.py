@@ -1,4 +1,4 @@
-"""Interface Streamlit MaintiDoc_SAN — version professionnelle (app.py préservé)."""
+"""Interface Streamlit MaintiDoc Automobile — assistant RAG multimodal (app.py préservé)."""
 
 from __future__ import annotations
 
@@ -827,10 +827,10 @@ def _login() -> AuthenticatedUser | None:
             '<div style="display:inline-flex;width:52px;height:52px;border-radius:14px;'
             'background:linear-gradient(135deg,var(--electric),var(--cyan));'
             'align-items:center;justify-content:center;font-size:1.6rem;'
-            'box-shadow:0 8px 24px rgba(37,99,235,.3);margin-bottom:1rem">🛠️</div>'
-            '<div class="md-kicker" style="justify-content:center">MaintiDoc SAN</div>'
+            'box-shadow:0 8px 24px rgba(37,99,235,.3);margin-bottom:1rem">�</div>'
+            '<div class="md-kicker" style="justify-content:center">MaintiDoc Automobile</div>'
             '<div class="md-title" style="font-size:1.5rem">Connexion</div>'
-            '<div class="md-subtitle" style="margin-top:.4rem">Assistant IA — Droit marocain</div>'
+            '<div class="md-subtitle" style="margin-top:.4rem">Assistant IA — Diagnostic & maintenance</div>'
             '</div>',
             unsafe_allow_html=True,
         )
@@ -1078,7 +1078,7 @@ def _ask_page(user: AuthenticatedUser) -> None:
         "Votre question",
         max_chars=settings.max_question_chars,
         height=120,
-        placeholder="Ex : Quelle durée de conservation des documents prévoit la loi n° 43-05 ?",
+        placeholder="Ex : Comment contrôler une sonde lambda et quelles sont les causes de panne ?",
         label_visibility="collapsed",
     )
     c_up, c_info = st.columns([1.6, 1])
@@ -1087,7 +1087,7 @@ def _ask_page(user: AuthenticatedUser) -> None:
             "Image du problème (optionnel)",
             type=["png", "jpg", "jpeg", "webp"],
             label_visibility="collapsed",
-            help="Photo, document, schéma — analysée par qwen3-vl:4b-instruct uniquement si nécessaire.",
+            help="Photo, schéma électrique, document — analysée par le modèle vision uniquement si nécessaire.",
         )
         if uploaded_image is not None:
             st.image(uploaded_image, caption=uploaded_image.name, width=220)
@@ -1179,7 +1179,7 @@ def _documents_page(user: AuthenticatedUser) -> None:
     _page_header(
         "Corpus documentaire",
         "Documents",
-        "Indexation, suivi et suppression contrôlée des PDF du corpus juridique marocain.",
+        "Indexation, suivi et suppression contrôlée des PDF techniques automobiles.",
     )
 
     from src.ingestion.metadata_manager import list_documents
@@ -1273,8 +1273,8 @@ def _documents_page(user: AuthenticatedUser) -> None:
 
 def _tickets_page(user: AuthenticatedUser) -> None:
     _page_header(
-        "Maintenance · Flux humain",
-        "Tickets",
+        "Réparation · Flux humain",
+        "Ordres de réparation",
         "Brouillons pending_approval — aucune action réelle sans validation humaine.",
     )
 
@@ -1308,10 +1308,10 @@ def _tickets_page(user: AuthenticatedUser) -> None:
         )
         with st.container(border=True):
             with st.form("ticket_form"):
-                equipment_id = st.text_input("Équipement", value="SAN-LAB-2000")
-                title = st.text_input("Titre", max_chars=200, placeholder="Résumé court du problème")
+                equipment_id = st.text_input("Véhicule", value="VEH-2000")
+                title = st.text_input("Titre", max_chars=200, placeholder="Résumé court de l'intervention")
                 description = st.text_area("Description", height=110,
-                                            placeholder="Détails, symptômes, contexte…")
+                                            placeholder="Détails, symptômes, constats…")
                 priority = st.selectbox("Priorité", ["low", "medium", "high", "critical"], index=1)
                 idem = st.text_input("Clé d'idempotence (optionnelle)")
                 submitted = st.form_submit_button("Préparer le ticket", type="primary")
@@ -1375,11 +1375,26 @@ def _tickets_page(user: AuthenticatedUser) -> None:
                 reason = st.text_input("Motif de refus (optionnel)")
                 c1, c2 = st.columns(2)
                 with c1:
-                    if st.button("✓ Approuver (simulé)", type="primary"):
+                    if st.button("✓ Approuver et créer via MCP", type="primary"):
                         try:
-                            manager.approve(ticket_id, user.username, user.role.value)
-                            st.success("Ticket approuvé.")
-                            st.rerun()
+                            # Validation humaine -> création réelle via le serveur MCP
+                            # (jeton HMAC lié à l'utilisateur approbateur et au contenu exact).
+                            vehicle_id = ticket.get("equipment_id") or ticket.get("vehicle_id")
+                            idem_key = ticket.get("idempotency_key") or f"ui-{ticket_id}"
+                            mcp_client = get_runtime().mcp_client
+                            created = mcp_client.create_repair_order_approved(
+                                vehicle_id=vehicle_id,
+                                title=ticket.get("title", ""),
+                                description=ticket.get("description", ""),
+                                idempotency_key=idem_key,
+                            )
+                            if not created.get("ok"):
+                                st.error(f"Création MCP refusée : {created.get('error')}")
+                            else:
+                                manager.approve(ticket_id, user.username, user.role.value)
+                                order_id = (created.get("order") or {}).get("order_id", "?")
+                                st.success(f"Ordre {order_id} créé via MCP et approuvé.")
+                                st.rerun()
                         except MaintiDocError as exc:
                             st.error(str(exc))
                 with c2:
@@ -1394,14 +1409,29 @@ def _tickets_page(user: AuthenticatedUser) -> None:
                 st.caption("Validation réservée à l'administrateur.")
 
     with tab_all:
-        if all_tickets:
+        # Ordres de réparation ouverts — source de vérité : serveur MCP / SQLite fictive.
+        try:
+            orders_res = get_runtime().mcp_client.get_open_repair_orders()
+            open_orders = orders_res.get("orders") or orders_res.get("tickets") or []
+        except Exception:
+            open_orders = []
+        if open_orders:
+            st.markdown("**Ordres de réparation ouverts (MCP / SQLite fictive)**")
             st.dataframe(
-                [{"ID": t.get("ticket_id"), "Équipement": t.get("equipment_id"),
+                [{"ID": o.get("order_id"), "Véhicule": o.get("vehicle_id"),
+                  "Titre": o.get("title"), "Priorité": o.get("priority"),
+                  "Statut": o.get("status")} for o in open_orders],
+                use_container_width=True, hide_index=True,
+            )
+        if all_tickets:
+            st.markdown("**Brouillons et historique (file de revue)**")
+            st.dataframe(
+                [{"ID": t.get("ticket_id"), "Véhicule": t.get("equipment_id"),
                   "Titre": t.get("title"), "Priorité": t.get("priority"),
                   "Statut": t.get("status")} for t in all_tickets],
                 use_container_width=True, hide_index=True,
             )
-        else:
+        if not open_orders and not all_tickets:
             _empty_state("📋", "Aucun ticket enregistré.")
 
 
@@ -1412,43 +1442,49 @@ def _tickets_page(user: AuthenticatedUser) -> None:
 def _mcp_page(user: AuthenticatedUser) -> None:
     _page_header(
         "Outils MCP · Données simulées",
-        "Historique équipements",
-        "Équipements SAN fictifs pour tests et démonstrations.",
+        "Historique véhicules",
+        "Véhicules fictifs pour tests et démonstrations.",
     )
 
     if not has_permission(user, "tickets:read"):
         st.error("Permission insuffisante.")
         return
 
-    from src.mcp.equipment_tools import get_equipment_history, get_open_tickets
-    from src.mcp.store import MCPStore
+    from src.mcp.client import MaintiDocMCPClient
 
-    store = MCPStore(settings)
-    equipment_ids = sorted(store._read_equipment().keys())
+    rt = get_runtime()
+    client = MaintiDocMCPClient(
+        user_id=user.username,
+        roles=[user.role.value] if getattr(user, "role", None) else ["technicien"],
+        db_path=Path(settings.mcp_data_dir) / "maintidoc_demo.db",
+        secret=getattr(settings, "approval_hmac_secret", "") or None,
+    )
+    equipment_ids = [v["vehicle_id"] for v in rt.demo_db.list_vehicles()]
 
     c_sel, c_info = st.columns([1.3, 1])
     with c_sel:
-        equipment_id = st.selectbox("Équipement simulé", equipment_ids,
+        equipment_id = st.selectbox("Véhicule (base fictive SQLite)", equipment_ids,
                                      index=0 if equipment_ids else None)
     with c_info:
         st.markdown(
             '<div style="background:var(--line-soft);border-radius:10px;padding:.75rem 1rem;'
             'font-size:.82rem;color:var(--muted)">'
-            '🔌 <b style="color:var(--ink)">MCP local</b> — données fictives, sans impact réel.'
+            '🔌 <b style="color:var(--ink)">Serveur MCP stdio</b> — 10 véhicules fictifs, '
+            'RBAC côté serveur, audit JSONL.'
             '</div>', unsafe_allow_html=True,
         )
 
     c1, c2 = st.columns(2)
     with c1:
-        if st.button("📜 Historique équipement", type="primary", use_container_width=True) and equipment_id:
+        if st.button("📜 Historique véhicule", type="primary", use_container_width=True) and equipment_id:
             try:
-                st.json(get_equipment_history(equipment_id))
+                st.json(client.get_vehicle_history(equipment_id))
             except MaintiDocError as exc:
                 st.error(str(exc))
     with c2:
-        if st.button("🎫 Tickets ouverts", use_container_width=True):
+        if st.button("🎫 Ordres ouverts", use_container_width=True):
             try:
-                st.json(get_open_tickets(equipment_id=equipment_id))
+                st.json(client.get_open_repair_orders(equipment_id or ""))
             except MaintiDocError as exc:
                 st.error(str(exc))
 
@@ -1700,7 +1736,7 @@ def _dashboard_page(user: AuthenticatedUser) -> None:
         st.markdown(_metric("Documents indexés", str(len(docs)), f"{ready_docs} prêts · {total_pages} pages"),
                     unsafe_allow_html=True)
     with c2:
-        st.markdown(_metric("Tickets actifs", str(len(tickets)), f"{len(pending)} en attente"),
+        st.markdown(_metric("Ordres actifs", str(len(tickets)), f"{len(pending)} en attente"),
                     unsafe_allow_html=True)
     with c3:
         q_count = sum(1 for e in events if e.get("event") == "question") if events else 0
@@ -1759,9 +1795,9 @@ def _dashboard_page(user: AuthenticatedUser) -> None:
             )
 
     if tickets:
-        _section("Tickets récents")
+        _section("Ordres de réparation récents")
         st.dataframe(
-            [{"ID": t.get("ticket_id"), "Équipement": t.get("equipment_id"),
+            [{"ID": t.get("ticket_id"), "Véhicule": t.get("equipment_id"),
               "Titre": t.get("title"), "Priorité": t.get("priority"),
               "Statut": t.get("status")} for t in tickets[:8]],
             use_container_width=True, hide_index=True,
@@ -1785,8 +1821,8 @@ _NAV_ITEMS = [
     ("Dashboard", "📊"),
     ("Question", "💬"),
     ("Documents", "📚"),
-    ("Tickets", "🎫"),
-    ("Historique MCP", "🖥️"),
+    ("Réparations", "🎫"),
+    ("Historique véhicules", "🖥️"),
     ("Évaluation", "📈"),
     ("Audit", "🔒"),
 ]
@@ -1801,12 +1837,12 @@ def _sidebar(user: AuthenticatedUser) -> str:
             '<div style="width:36px;height:36px;border-radius:10px;'
             'background:linear-gradient(135deg,var(--electric),var(--cyan));'
             'display:flex;align-items:center;justify-content:center;font-size:1.05rem;'
-            'box-shadow:0 4px 14px rgba(37,99,235,.35)">🛠️</div>'
+            'box-shadow:0 4px 14px rgba(37,99,235,.35)">�</div>'
             '<div>'
             '<div style="font-family:Space Grotesk;font-weight:700;color:#F8FAFC;'
-            'font-size:.98rem;line-height:1.1">MaintiDoc SAN</div>'
+            'font-size:.98rem;line-height:1.1">MaintiDoc Automobile</div>'
             '<div style="font-size:.7rem;color:#64748B;letter-spacing:.08em;'
-            'text-transform:uppercase;margin-top:.15rem">IA juridique</div>'
+            'text-transform:uppercase;margin-top:.15rem">IA multimodale</div>'
             '</div></div>',
             unsafe_allow_html=True,
         )
@@ -1839,7 +1875,7 @@ def _sidebar(user: AuthenticatedUser) -> str:
             nav_items = _NAV_ITEMS
         else:
             nav_items = [item for item in _NAV_ITEMS
-                         if item[0] in {"Dashboard", "Question", "Tickets", "Historique MCP"}]
+                         if item[0] in {"Dashboard", "Question", "Réparations", "Historique véhicules"}]
 
         st.markdown(
             '<div style="font-size:.65rem;text-transform:uppercase;letter-spacing:.12em;'
@@ -1853,8 +1889,8 @@ def _sidebar(user: AuthenticatedUser) -> str:
 
 def main() -> None:
     st.set_page_config(
-        page_title="MaintiDoc — Assistant IA Droit marocain",
-        page_icon="🛠️",
+        page_title="MaintiDoc Automobile — Assistant IA multimodal",
+        page_icon="�",
         layout="wide",
         initial_sidebar_state="expanded",
     )
@@ -1872,9 +1908,9 @@ def main() -> None:
         _ask_page(user)
     elif page == "Documents":
         _documents_page(user)
-    elif page == "Tickets":
+    elif page == "Réparations":
         _tickets_page(user)
-    elif page == "Historique MCP":
+    elif page == "Historique véhicules":
         _mcp_page(user)
     elif page == "Évaluation":
         _evaluation_page(user)

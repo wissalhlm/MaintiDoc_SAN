@@ -1,11 +1,18 @@
-"""Serveur MCP MaintiDoc (protocole MCP via stdio, SDK mcp>=2).
+"""Serveur MCP automobile (protocole MCP via stdio, SDK mcp 2.x).
 
-Expose trois outils avec séparation lecture / écriture, validation stricte
-des paramètres, prévention des doublons par clé d'idempotence, journalisation
-d'audit et garde-fou obligatoire de validation humaine pour create_ticket.
+Expose EXACTEMENT trois outils :
+- get_vehicle_history(vehicle_id)              [LECTURE]
+- get_open_repair_orders(vehicle_id)           [LECTURE]
+- create_repair_order(vehicle_id, title, description, approval_token, idempotency_key) [ÉCRITURE]
 
-Les outils retournent des chaînes JSON pour rester compatibles avec le client
-stdio historique (src.mcp.client) qui parse result.content[].text.
+Garde-fous côté serveur :
+- RBAC à chaque appel (rôle lu depuis MAINTIDOC_MCP_USER_ROLES, injecté par le client).
+- create_repair_order exige un approval_token HMAC lié à l'utilisateur appelant
+  ET au contenu exact (vehicle_id|title|description) — toute modification invalide.
+- Idempotence par idempotency_key (UNIQUE en base).
+- Audit JSONL sans title/description en clair (empreinte SHA-256 uniquement).
+
+Données : base SQLite fictive (src/mcp/demo_db.py), seed déterministe.
 """
 from __future__ import annotations
 
@@ -15,230 +22,204 @@ import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
 
 from mcp.server.mcpserver import MCPServer
 
 from config.logging_config import get_logger
+from src.mcp.approval_token import verify_approval_token
 from src.mcp.demo_db import DemoDB
 
 logger = get_logger(__name__)
 
-VALID_PRIORITIES = {"low", "medium", "high", "critical"}
-EQUIPMENT_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9_-]{2,31}$")
+READ_ROLES = {"admin", "technician", "technicien", "chef_atelier", "reader", "lecteur"}
+WRITE_ROLES = {"admin", "technician", "technicien", "chef_atelier"}
 
-mcp = MCPServer("maintidoc-san")
+VEHICLE_PATTERN = re.compile(r"^VEH[-_ ]?\d{3,4}$", re.IGNORECASE)
+TITLE_MIN, TITLE_MAX = 3, 200
+DESC_MIN, DESC_MAX = 10, 4000
+
+mcp = MCPServer("maintidoc-automobile")
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.getenv(name, default)
 
 
 def _db() -> DemoDB:
-    db_dir = Path(os.getenv(
-        "MAINTIDOC_DEMO_DB_DIR",
-        str(Path(__file__).resolve().parents[2] / "data" / "demo_maintenance"),
-    ))
-    return DemoDB(db_dir)
+    db_path = _env("MAINTIDOC_MCP_DB_PATH") or None
+    return DemoDB(db_path)
 
 
-def _audit(operation_mode: str, tool_name: str, params: dict, status: str, detail: str = "") -> None:
-    db_dir = _db().db_dir
-    audit_path = db_dir / "mcp_audit.jsonl"
+def _caller_roles() -> set[str]:
+    raw = _env("MAINTIDOC_MCP_USER_ROLES") or _env("MAINTIDOC_MCP_USER_ROLE")
+    return {r.strip().lower() for r in raw.replace(";", ",").split(",") if r.strip()}
+
+
+def _caller_id() -> str:
+    return _env("MAINTIDOC_MCP_USER_ID") or _env("MAINTIDOC_MCP_USER") or ""
+
+
+def _audit(tool: str, mode: str, status: str, vehicle_id: str = "", content_sha: str = "",
+           order_id: str = "") -> None:
+    """Audit sans contenu métier en clair : identifiants + empreintes uniquement."""
+    db = _db()
+    audit_path = Path(db.db_path).parent / "mcp_audit.jsonl"
     entry = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "mode": operation_mode,  # READ | WRITE
-        "tool": tool_name,
-        "params": params,
+        "mode": mode,
+        "tool": tool,
+        "caller": _caller_id() or "anonymous",
+        "roles": sorted(_caller_roles()),
+        "vehicle_id": vehicle_id,
+        "content_sha256": content_sha[:16] or None,
+        "order_id": order_id or None,
         "status": status,
-        "detail": detail,
     }
     try:
+        audit_path.parent.mkdir(parents=True, exist_ok=True)
         with audit_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Audit MCP impossible : %s", exc)
-
-
-def compute_idempotency_key(equipment_id: str, title: str, description: str) -> str:
-    norm = f"{equipment_id.strip().upper()}|{title.strip().lower()}|{description.strip().lower()[:200]}"
-    return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:24]
 
 
 def _json(payload: dict) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
-@mcp.tool()
-def get_equipment_history(equipment_id: str = "SAN-LAB-2000") -> str:
-    """[LECTURE] Historique des interventions d'un équipement SAN (base démo fictive)."""
-    eq_id = (equipment_id or "").strip().upper()
-    params = {"equipment_id": equipment_id}
-    if not eq_id or not EQUIPMENT_PATTERN.match(eq_id):
-        _audit("READ", "get_equipment_history", params, "error", "invalid_equipment_id")
-        return _json({
-            "ok": False,
-            "mode": "READ",
-            "error": f"Identifiant d'équipement invalide : '{equipment_id}'. Exemple attendu : SAN-LAB-2000.",
-            "fictive_data": True,
-        })
+def _normalize_vehicle_id(vehicle_id: str) -> str:
+    raw = (vehicle_id or "").strip().upper().replace("VEHICULE", "VEH").replace("_", "-").replace(" ", "-")
+    if raw.startswith("VEH-") is False and raw.startswith("VEH"):
+        raw = "VEH-" + raw[3:]
+    return raw
 
+
+def _check_read(tool: str, vehicle_id: str) -> str | None:
+    """Retourne une réponse d'erreur JSON si refus, sinon None."""
+    roles = _caller_roles()
+    if not roles & READ_ROLES:
+        _audit(tool, "READ", "denied_role", vehicle_id)
+        return _json({"ok": False, "mode": "READ", "error": "Rôle insuffisant pour la lecture MCP.", "fictive_data": True})
+    return None
+
+
+def _vehicle_or_error(vehicle_id: str, tool: str, mode: str) -> tuple[dict | None, str | None]:
     db = _db()
-    equipment = db.get_equipment(eq_id)
-    if not equipment:
-        known = [e["equipment_id"] for e in db.list_equipment()]
-        _audit("READ", "get_equipment_history", params, "not_found", f"known={known}")
-        return _json({
-            "ok": False,
-            "mode": "READ",
-            "error": f"Équipement inconnu : {eq_id}",
-            "known_equipment": known,
-            "fictive_data": True,
+    vehicle = db.get_vehicle(vehicle_id)
+    if vehicle is None:
+        known = [v["vehicle_id"] for v in db.list_vehicles()]
+        _audit(tool, mode, "unknown_vehicle", vehicle_id)
+        return None, _json({
+            "ok": False, "mode": mode, "error": f"Véhicule inconnu : {vehicle_id}",
+            "known_vehicles": known, "fictive_data": True,
         })
+    return vehicle, None
 
-    interventions = db.get_history(eq_id)
-    _audit("READ", "get_equipment_history", params, "ok", f"interventions={len(interventions)}")
+
+@mcp.tool()
+def get_vehicle_history(vehicle_id: str) -> str:
+    """[LECTURE] Historique des interventions d'un véhicule (base fictive)."""
+    vid = _normalize_vehicle_id(vehicle_id)
+    denied = _check_read("get_vehicle_history", vid)
+    if denied:
+        return denied
+    if not vid or not VEHICLE_PATTERN.match(vid):
+        _audit("get_vehicle_history", "READ", "invalid_vehicle_id", vid)
+        return _json({"ok": False, "mode": "READ", "error": f"Identifiant véhicule invalide : '{vehicle_id}'. Attendu : VEH-2000.", "fictive_data": True})
+    vehicle, err = _vehicle_or_error(vid, "get_vehicle_history", "READ")
+    if err:
+        return err
+    interventions = _db().get_history(vid)
+    _audit("get_vehicle_history", "READ", "ok", vid)
     return _json({
         "ok": True,
         "mode": "READ",
-        "equipment": equipment,
+        "vehicle": vehicle,
         "interventions": interventions,
         "interventions_count": len(interventions),
+        # alias de compatibilité
+        "equipment_id": vid,
+        "history": interventions,
         "fictive_data": True,
     })
 
 
 @mcp.tool()
-def get_open_tickets(equipment_id: str = "") -> str:
-    """[LECTURE] Tickets de maintenance actuellement ouverts (base démo fictive)."""
-    eq_id = (equipment_id or "").strip().upper()
-    params = {"equipment_id": equipment_id}
-    if eq_id and not EQUIPMENT_PATTERN.match(eq_id):
-        _audit("READ", "get_open_tickets", params, "error", "invalid_equipment_id")
-        return _json({
-            "ok": False,
-            "mode": "READ",
-            "error": f"Identifiant d'équipement invalide : '{equipment_id}'.",
-            "fictive_data": True,
-        })
-
-    db = _db()
-    tickets = db.get_open_tickets(eq_id or None)
-    _audit("READ", "get_open_tickets", params, "ok", f"open={len(tickets)}")
+def get_open_repair_orders(vehicle_id: str = "") -> str:
+    """[LECTURE] Ordres de réparation ouverts ; vehicle_id vide = tous véhicules."""
+    vid = _normalize_vehicle_id(vehicle_id) if vehicle_id else ""
+    denied = _check_read("get_open_repair_orders", vid)
+    if denied:
+        return denied
+    if vid and not VEHICLE_PATTERN.match(vid):
+        _audit("get_open_repair_orders", "READ", "invalid_vehicle_id", vid)
+        return _json({"ok": False, "mode": "READ", "error": f"Identifiant véhicule invalide : '{vehicle_id}'.", "fictive_data": True})
+    orders = _db().get_open_orders(vid or None)
+    _audit("get_open_repair_orders", "READ", "ok", vid)
     return _json({
         "ok": True,
         "mode": "READ",
-        "tickets": tickets,
-        "open_count": len(tickets),
+        "orders": orders,
+        "open_count": len(orders),
+        # alias de compatibilité
+        "tickets": orders,
         "fictive_data": True,
     })
 
 
 @mcp.tool()
-def create_ticket(
-    equipment_id: str,
-    title: str,
-    description: str,
-    priority: str = "medium",
-    evidence_ids: list[str] | None = None,
-    idempotency_key: str = "",
-    human_confirmed: bool = False,
-    confirmation_token: str = "",
-) -> str:
-    """[ÉCRITURE] Crée un ticket UNIQUEMENT après validation humaine explicite."""
-    params = {
-        "equipment_id": equipment_id,
-        "title": title,
-        "description": description,
-        "priority": priority,
-        "evidence_ids": evidence_ids or [],
-        "idempotency_key": idempotency_key,
-        "human_confirmed": bool(human_confirmed),
-    }
+def create_repair_order(vehicle_id: str, title: str, description: str,
+                        approval_token: str, idempotency_key: str) -> str:
+    """[ÉCRITURE] Crée un ordre de réparation — exige un jeton d'approbation humaine valide."""
+    vid = _normalize_vehicle_id(vehicle_id)
+    clean_title = " ".join((title or "").split())
+    clean_desc = " ".join((description or "").split())
+    idem = (idempotency_key or "").strip()
+    content_sha = hashlib.sha256(f"{vid}|{clean_title}|{clean_desc}".encode("utf-8")).hexdigest()
+    tool = "create_repair_order"
 
-    eq_id = (equipment_id or "").strip().upper()
-    clean_title = (title or "").strip()
-    clean_desc = (description or "").strip()
-    prio = (priority or "medium").strip().lower()
-    ev_ids = [str(x).strip() for x in (evidence_ids or []) if str(x).strip()]
-    idem = (idempotency_key or "").strip() or compute_idempotency_key(eq_id, clean_title, clean_desc)
+    roles = _caller_roles()
+    if not roles & WRITE_ROLES:
+        _audit(tool, "WRITE", "denied_role", vid, content_sha)
+        return _json({"ok": False, "mode": "WRITE", "error": "Rôle insuffisant pour créer un ordre de réparation.", "fictive_data": True})
 
     db = _db()
+    vehicle, err = _vehicle_or_error(vid, tool, "WRITE")
+    if err:
+        return err
+    if not clean_title or not (TITLE_MIN <= len(clean_title) <= TITLE_MAX):
+        _audit(tool, "WRITE", "invalid_title", vid, content_sha)
+        return _json({"ok": False, "mode": "WRITE", "error": f"Titre invalide ({TITLE_MIN}-{TITLE_MAX} caractères).", "fictive_data": True})
+    if not clean_desc or not (DESC_MIN <= len(clean_desc) <= DESC_MAX):
+        _audit(tool, "WRITE", "invalid_description", vid, content_sha)
+        return _json({"ok": False, "mode": "WRITE", "error": f"Description invalide ({DESC_MIN}-{DESC_MAX} caractères).", "fictive_data": True})
+    if not idem:
+        _audit(tool, "WRITE", "missing_idempotency_key", vid, content_sha)
+        return _json({"ok": False, "mode": "WRITE", "error": "Clé d'idempotence requise.", "fictive_data": True})
 
-    # 1. Validation stricte des paramètres
-    if not eq_id or not EQUIPMENT_PATTERN.match(eq_id):
-        _audit("WRITE", "create_ticket", params, "unknown_equipment")
+    # Garde-fou absolu : jeton HMAC lié à l'appelant ET au contenu exact.
+    secret = _env("MAINTIDOC_APPROVAL_HMAC_SECRET")
+    caller = _caller_id()
+    if not verify_approval_token(approval_token, caller, vid, clean_title, clean_desc, secret):
+        _audit(tool, "WRITE", "invalid_or_missing_approval_token", vid, content_sha)
         return _json({
             "ok": False,
             "mode": "WRITE",
-            "status": "unknown_equipment",
-            "error": f"Équipement inconnu ou identifiant invalide : '{equipment_id}'.",
-            "fictive_data": True,
-        })
-    if db.get_equipment(eq_id) is None:
-        known = [e["equipment_id"] for e in db.list_equipment()]
-        _audit("WRITE", "create_ticket", params, "unknown_equipment")
-        return _json({
-            "ok": False,
-            "mode": "WRITE",
-            "status": "unknown_equipment",
-            "error": f"Équipement inconnu : {eq_id}",
-            "known_equipment": known,
-            "fictive_data": True,
-        })
-    if not clean_title or len(clean_title) < 3 or len(clean_title) > 200:
-        _audit("WRITE", "create_ticket", params, "missing_or_invalid_fields", "title")
-        return _json({
-            "ok": False,
-            "mode": "WRITE",
-            "status": "missing_or_invalid_fields",
-            "error": "Le titre doit contenir entre 3 et 200 caractères.",
-            "fictive_data": True,
-        })
-    if not clean_desc or len(clean_desc) < 10 or len(clean_desc) > 4000:
-        _audit("WRITE", "create_ticket", params, "missing_or_invalid_fields", "description")
-        return _json({
-            "ok": False,
-            "mode": "WRITE",
-            "status": "missing_or_invalid_fields",
-            "error": "La description doit contenir entre 10 et 4000 caractères.",
-            "fictive_data": True,
-        })
-    if prio not in VALID_PRIORITIES:
-        _audit("WRITE", "create_ticket", params, "missing_or_invalid_fields", "priority")
-        return _json({
-            "ok": False,
-            "mode": "WRITE",
-            "status": "missing_or_invalid_fields",
-            "error": f"Priorité invalide : '{priority}'. Valeurs acceptées : {sorted(VALID_PRIORITIES)}.",
+            "status": "approval_token_invalid",
+            "error": "Crétion refusée : jeton d'approbation absent, invalide ou lié à un autre utilisateur/contenu.",
             "fictive_data": True,
         })
 
-    # 2. Garde-fou absolu : validation humaine obligatoire côté serveur MCP
-    if not human_confirmed or not str(confirmation_token).startswith("HUMAN-OK"):
-        _audit("WRITE", "create_ticket", params, "awaiting_human_validation")
-        return _json({
-            "ok": False,
-            "mode": "WRITE",
-            "status": "awaiting_human_validation",
-            "error": "Création refusée : confirmation humaine explicite requise (human_confirmed=True et jeton HUMAN-OK-*).",
-            "fictive_data": True,
-        })
-
-    # 3. Création idempotente (dédoublonnage par clé + ticket identique ouvert)
-    idem = idem or compute_idempotency_key(eq_id, clean_title, clean_desc)
-    ticket = db.create_ticket(
-        equipment_id=eq_id,
-        title=clean_title,
-        description=clean_desc,
-        priority=prio,
-        evidence_ids=ev_ids,
-        idempotency_key=idem,
-    )
-    deduplicated = bool(ticket.pop("deduplicated", False))
-    _audit("WRITE", "create_ticket", params, "created" if not deduplicated else "deduplicated", ticket["ticket_id"])
+    order = db.create_order(vid, clean_title, clean_desc, idem, approved_by=caller)
+    dedup = bool(order.pop("deduplicated", False))
+    _audit(tool, "WRITE", "deduplicated" if dedup else "created", vid, content_sha, order.get("order_id", ""))
     return _json({
         "ok": True,
         "mode": "WRITE",
         "status": "created",
-        "deduplicated": deduplicated,
-        "ticket": ticket,
+        "deduplicated": dedup,
+        "order": order,
+        "ticket": order,  # alias compat
         "fictive_data": True,
     })
 

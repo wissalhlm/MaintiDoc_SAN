@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
 from config.settings import Settings
+
+os.environ.setdefault("MAINTIDOC_APPROVAL_HMAC_SECRET", "test-hmac-secret-dev-only")
 
 
 @pytest.fixture
@@ -27,4 +30,5 @@ def tmp_settings(tmp_path: Path) -> Settings:
         image_embedding_dimension=3,
         mlflow_enabled=False,
         auth_enabled=True,
+        approval_hmac_secret="test-hmac-secret-dev-only",
     )

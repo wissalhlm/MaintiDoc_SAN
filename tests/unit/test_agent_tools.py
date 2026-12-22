@@ -27,36 +27,38 @@ class FakeRuntime:
 
 
 def test_plan_tools_detects_history_tickets_and_ticket_creation(tmp_settings):
-    planned = plan_tools("Historique de SAN-LAB-2000 et tickets ouverts", ["technician"], tmp_settings)
+    planned = plan_tools("Historique de VEH-2000 et tickets ouverts", ["technician"], tmp_settings)
     names = [t["name"] for t in planned]
-    assert "get_equipment_history" in names
-    assert "get_open_tickets" in names
+    assert "get_vehicle_history" in names
+    assert "get_open_repair_orders" in names
 
-    prepared = plan_tools("Prépare un ticket pour SAN-LAB-2000 : surchauffe moteur", ["technician"], tmp_settings)
-    assert any(t["name"] == "prepare_ticket" for t in prepared)
+    prepared = plan_tools("Prépare un ticket pour VEH-2000 : surchauffe moteur", ["technician"], tmp_settings)
+    assert any(t["name"] == "prepare_repair_order" for t in prepared)
 
 
 def test_execute_tools_denies_invalid_roles(tmp_settings):
-    planned = plan_tools("Historique de SAN-LAB-2000", ["technician"], tmp_settings)
+    planned = plan_tools("Historique de VEH-2000", ["technician"], tmp_settings)
     results = execute_tools(planned, tmp_settings, roles=[])
     assert results and all(not r["ok"] for r in results)
 
 
 def test_workflow_uses_equipment_history_tool(tmp_settings):
-    out = run_agent(FakeRuntime(tmp_settings), "Quel est l'historique de SAN-LAB-2000 ?",
+    out = run_agent(FakeRuntime(tmp_settings), "Quel est l'historique de VEH-2000 ?",
                     user_roles=["technician"], actor="tech")
     assert out["status"] == "answered"
-    history = [r for r in out["tool_results"] if r["tool"] == "get_equipment_history"]
+    history = [r for r in out["tool_results"] if r["tool"] == "get_vehicle_history"]
     assert history and history[0]["ok"]
+    assert history[0]["data"]["ok"] is True
     assert any("outils MCP" in step for step in out["steps"])
 
 
-def test_workflow_prepares_ticket_draft_only(tmp_settings):
-    out = run_agent(FakeRuntime(tmp_settings), "Prépare un ticket pour SAN-LAB-2000 : surchauffe moteur",
+def test_workflow_prepares_repair_order_draft_only(tmp_settings):
+    out = run_agent(FakeRuntime(tmp_settings), "Prépare un ticket pour VEH-2000 : surchauffe moteur",
                     user_roles=["technician"], actor="tech")
-    prepared = [r for r in out["tool_results"] if r["tool"] == "prepare_ticket"]
+    prepared = [r for r in out["tool_results"] if r["tool"] == "prepare_repair_order"]
     assert prepared and prepared[0]["ok"]
-    ticket = prepared[0]["data"]
-    assert ticket["status"] == "pending_approval"
-    assert ticket["equipment_id"] == "SAN-LAB-2000"
+    draft = prepared[0]["data"]
+    assert draft["status"] == "pending_approval"
+    assert draft["vehicle_id"] == "VEH-2000"
+    assert draft["draft_id"].startswith("DRAFT-")
     assert out["status"] == "answered"
