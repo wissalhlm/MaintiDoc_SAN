@@ -92,6 +92,24 @@ def test_analyze_question_returns_pydantic_complete(tmp_path):
     assert isinstance(ans.uncertainties, list)
 
 
+def test_documentation_question_with_panne_not_ambiguous(tmp_path):
+    """« causes de panne » est une question documentaire valide, pas une ambiguïté."""
+    runtime = MaintiDocRuntime(settings=_settings(tmp_path))
+    out = analyze_question(
+        {"question": "Comment contrôler le fonctionnement d'une sonde lambda "
+                     "et quelles sont les causes fréquentes de panne ?",
+         "steps": []},
+        runtime,
+    )
+    assert out["needs_clarification"] is False
+
+
+def test_vague_panne_still_ambiguous(tmp_path):
+    runtime = MaintiDocRuntime(settings=_settings(tmp_path))
+    out = analyze_question({"question": "J'ai une panne", "steps": []}, runtime)
+    assert out["needs_clarification"] is True
+
+
 # ------------------------------------------------------------------- limites --
 class CountingGenerator:
     def __init__(self):

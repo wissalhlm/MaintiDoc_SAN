@@ -19,7 +19,9 @@ logger = logging.getLogger(__name__)
 
 AMBIGUOUS_PATTERNS = [
     r"^(ça|cela|ceci|ça va|ok|bonjour|salut)\b",
-    r"\b(truc|machin|bidule|problème|souci|panne)\b",
+    r"\b(truc|machin|bidule)\b",
+    # Formulations vagues seulement : « j'ai une panne » ≠ « causes de panne ».
+    r"^(?:j'ai|on a|il y a|j'ai eu)\s+(?:un|une|des|le|la)?\s*(?:problème|souci|panne)\b",
 ]
 
 # Clarification véhicule : mention d'un véhicule sans identifiant exploitable.
