@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import datetime
 from pathlib import Path
@@ -1774,7 +1775,7 @@ def _dashboard_page(user: AuthenticatedUser) -> None:
     from src.mcp.ticket_tools import list_tickets
     from src.human_review.approval_manager import ApprovalManager
 
-    docs = list_documents(settings) if has_permission(user, "documents:index") else []
+    docs = list_documents(settings) if has_permission(user, "documents:read") else []
     tickets = list_tickets(settings=settings) if has_permission(user, "tickets:read") else []
     pending = ApprovalManager(settings).pending_tickets() if has_permission(user, "tickets:read") else []
 
