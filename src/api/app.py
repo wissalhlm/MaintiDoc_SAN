@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from config.logging_config import get_logger
@@ -201,6 +202,37 @@ def approve(req: ApproveRequest) -> dict[str, Any]:
     if not result.get("ok"):
         raise HTTPException(status_code=403, detail=result.get("error", "Création refusée"))
     return {"ok": True, "order": result.get("order"), "deduplicated": result.get("deduplicated", False)}
+
+
+@app.get("/v1/documents/{document_id}/source")
+def document_source(document_id: str) -> FileResponse:
+    """Sert le PDF source d'un document indexé (pour les citations cliquables)."""
+    from src.ingestion.metadata_manager import get_document
+
+    doc = get_document(document_id, settings)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Document inconnu")
+    src = getattr(doc, "source_path", "") or ""
+    if not src:
+        raise HTTPException(status_code=404, detail="Source non renseignée")
+    p = Path(src)
+    if not p.is_absolute():
+        p = settings.documents_dir / p
+    try:
+        resolved = p.resolve()
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail="Chemin invalide") from exc
+    roots = [settings.documents_dir.resolve(), (settings.data_dir / "documents").resolve()]
+    if not resolved.is_file():
+        # Certains enregistrements ont un source_path sans préfixe de dossier :
+        # repli sur la recherche du fichier par nom sous documents_dir.
+        matches = [m for m in settings.documents_dir.rglob(resolved.name)
+                   if m.is_file() and m.resolve().is_relative_to(roots[0])]
+        if matches:
+            resolved = matches[0].resolve()
+    if not resolved.is_file() or not any(resolved.is_relative_to(r) for r in roots):
+        raise HTTPException(status_code=404, detail="Fichier source introuvable")
+    return FileResponse(resolved, media_type="application/pdf", filename=resolved.name)
 
 
 @app.get("/v1/metrics")

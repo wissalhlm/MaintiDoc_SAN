@@ -933,11 +933,12 @@ def _show_answer(result: dict[str, Any]) -> None:
                     '</div>',
                     unsafe_allow_html=True,
                 )
-                # Lien cliquable vers la page du PDF source.
-                pdf_path = doc_paths.get(citation.document_id)
-                if pdf_path:
-                    url = pdf_path.as_uri() + f"#page={citation.page}"
-                    st.link_button("📄 Ouvrir la source", url, use_container_width=True)
+                # Lien cliquable vers la page du PDF source (URL API ou file://).
+                source_url = doc_paths.get(citation.document_id)
+                if source_url:
+                    st.link_button("📄 Ouvrir la source",
+                                   f"{source_url}#page={citation.page}",
+                                   use_container_width=True)
                 # Figure / tuile : afficher l'image citée si disponible.
                 cand = evidence_by_ref.get(citation.ref)
                 if cand is not None and enum_value(cand.type) == "image":
@@ -954,21 +955,30 @@ def _candidate_path(candidate: Any) -> Path | None:
     return resolve_asset_path(candidate.image_path or candidate.image_relpath, settings.storage_dir)
 
 
-def _document_source_paths() -> dict[str, Path]:
-    """document_id -> chemin du PDF source (cache session)."""
+def _document_source_paths() -> dict[str, str]:
+    """document_id -> URL de la source PDF (cache session).
+
+    En déploiement Docker, le PDF est servi par l'API FastAPI
+    (MAINTIDOC_API_PUBLIC_URL, visible du navigateur) ; en local sans API,
+    repli sur file:// (chemin hôte).
+    """
     cache = st.session_state.get("_doc_source_paths")
     if cache is None:
         cache = {}
+        api_base = os.getenv("MAINTIDOC_API_PUBLIC_URL", "").rstrip("/")
         try:
             from src.ingestion.metadata_manager import list_documents
             for doc in list_documents(settings):
+                if api_base:
+                    cache[doc.document_id] = f"{api_base}/v1/documents/{doc.document_id}/source"
+                    continue
                 src = getattr(doc, "source_path", "") or ""
                 if not src:
                     continue
                 p = Path(src)
                 if not p.is_absolute():
                     p = settings.documents_dir / p
-                cache[doc.document_id] = p
+                cache[doc.document_id] = p.as_uri()
         except Exception:
             cache = {}
         st.session_state["_doc_source_paths"] = cache
