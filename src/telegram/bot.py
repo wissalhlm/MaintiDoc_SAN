@@ -17,6 +17,8 @@ import time
 
 import httpx
 
+from dotenv import load_dotenv
+load_dotenv()
 logger = logging.getLogger("maintidoc.telegram")
 
 API = os.getenv("MAINTIDOC_API_URL", "http://localhost:8000").rstrip("/")
