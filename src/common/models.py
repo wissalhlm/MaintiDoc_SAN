@@ -160,6 +160,7 @@ class SearchCandidate(BaseModel):
     axe: str = "autre"
     type_document: str = "guide_technique"
     access_groups: list[str] = Field(default_factory=list)
+    access_roles: list[str] = Field(default_factory=list)
     text_rank: Optional[int] = None
     image_rank: Optional[int] = None
     text_score: Optional[float] = None

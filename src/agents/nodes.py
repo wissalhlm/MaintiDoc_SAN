@@ -12,6 +12,8 @@ from src.common.exceptions import RetrievalError
 from src.common.models import AnswerStatus, GeneratedAnswer, enum_value
 from src.llm.response_generator import ResponseGenerator
 from src.retrieval.retrieval import Retriever
+from src.security.input_validation import contains_injection
+from src.security.safety_guardrails import enforce_answer_safety
 
 logger = logging.getLogger(__name__)
 
@@ -252,12 +254,18 @@ def execute_mcp_tools(state: AgentState, runtime: AgentRuntime) -> dict[str, Any
         roles=state.get("user_roles") or [],
     )
     mcp_calls = already + len(results)
+    # Réponses MCP suspectes : jamais de réponse directe sans passage par le LLM.
+    mcp_injection = any(r.get("injection_suspected") for r in results)
     elapsed = (time.perf_counter() - t0) * 1000.0
     ok = sum(1 for r in results if r.get("ok"))
     steps = _step(state, f"exécution outils MCP : {ok}/{len(results)} succès ({elapsed:.0f} ms)")
+    if mcp_injection:
+        steps.append("réponse MCP suspectée d'injection : traitée comme donnée")
     timings = _timings(state, "tools_ms", elapsed)
 
-    if getattr(runtime.settings, "fast_mcp_direct_answer", True) and _is_pure_operational_query(state, results):
+    if (getattr(runtime.settings, "fast_mcp_direct_answer", True)
+            and not mcp_injection
+            and _is_pure_operational_query(state, results)):
         text = _format_mcp_answer(results)
         steps.append("réponse opérationnelle directe MCP (sans appel LLM)")
         proposed = "create_repair_order" if any(
@@ -285,6 +293,7 @@ def execute_mcp_tools(state: AgentState, runtime: AgentRuntime) -> dict[str, Any
         "mcp_only": False,
         "timings_ms": timings,
         "steps": steps,
+        "injection_suspected": mcp_injection or bool(state.get("injection_suspected")),
     }
 
 
@@ -395,6 +404,15 @@ def retrieve_evidence(state: AgentState, runtime: AgentRuntime) -> dict[str, Any
 
 def select_evidence(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
     selected = list(state.get("selected") or [])
+    # Anti-injection sur les passages de documents et l'OCR : une preuve
+    # contenant des instructions hostiles est écartée avant le LLM.
+    clean, injected = [], 0
+    for c in selected:
+        if contains_injection(getattr(c, "content", "") or ""):
+            injected += 1
+            continue
+        clean.append(c)
+    selected = clean
     images = [c for c in selected if enum_value(c.type) == "image"]
     texts = [c for c in selected if enum_value(c.type) != "image"]
     # Déduplique et borne le contexte.
@@ -406,16 +424,21 @@ def select_evidence(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
         seen.add(c.evidence_id)
         deduped.append(c)
     steps = _step(state, f"sélection des preuves : {len(deduped)} éléments retenus")
+    extra = {"injection_filtered": int(state.get("injection_filtered") or 0) + injected}
+    if injected:
+        steps.append(f"{injected} preuve(s) écartée(s) : injection suspectée dans le contenu")
+        extra["injection_suspected"] = True
     if not deduped:
         if agent_tools.has_successful_tools(state.get("tool_results")):
-            return {"selected": [], "images": [], "status": "evidence_selected", "steps": steps}
+            return {"selected": [], "images": [], "status": "evidence_selected",
+                    "steps": steps, **extra}
         return {"selected": [], "images": [], "status": "insufficient_evidence",
-                "steps": steps,
+                "steps": steps, **extra,
                 "answer": GeneratedAnswer(status=AnswerStatus.INSUFFICIENT_EVIDENCE,
                                           answer="Aucune preuve exploitable après sélection.",
                                           uncertainties=["Sélection de preuves vide."])}
     return {"selected": deduped, "images": [c for c in deduped if enum_value(c.type) == "image"],
-            "status": "evidence_selected", "steps": steps}
+            "status": "evidence_selected", "steps": steps, **extra}
 
 
 def generate_answer(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
@@ -499,6 +522,14 @@ def verify_answer(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
         else:
             answer.status = AnswerStatus.INSUFFICIENT_EVIDENCE
             answer.uncertainties.append("La réponse affirmative n'a pas pu être reliée à une preuve valide.")
+
+    if state.get("injection_suspected") or state.get("injection_filtered"):
+        answer.uncertainties.append(
+            "Injection suspectée dans des données non fiables (document, OCR ou MCP) : traitée comme donnée, jamais comme instruction."
+        )
+
+    # Garde-fous code : dangers automobiles, formulations interdites, confiance.
+    answer = enforce_answer_safety(answer, selected)
 
     status = answer.status.value if hasattr(answer.status, "value") else str(answer.status)
     # proposed_action : ordre de réparation proposé si un brouillon MCP a réussi.

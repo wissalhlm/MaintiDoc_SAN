@@ -268,9 +268,21 @@ def run_agent(runtime, question: str, user_roles: list[str] | None = None,
     from src.agents.state import AgentState
 
     t0 = _time.perf_counter()
+    # Validation d'entrée pour les appels hors interface (rt.ask, scripts, API) :
+    # l'UI Streamlit applique déjà validate_question() en amont.
+    from src.common.exceptions import SecurityError
+    from src.security.input_validation import validate_question
+    try:
+        checked = validate_question(question, runtime.settings)
+    except SecurityError as exc:
+        return {"status": "error", "error": str(exc), "answer": None,
+                "timings_ms": {"total_ms": round((_time.perf_counter() - t0) * 1000.0, 1)},
+                "steps": ["validation de la question rejetée"]}
+    question_suspicious = checked.suspicious
+
     graph = build_workflow(runtime)
     initial: AgentState = {
-        "question": (question or "").strip(),
+        "question": checked.text,
         "visual_query": (visual_query or "").strip() or None,
         "user_images": [bytes(img) for img in (user_images or []) if img][:1] or None,
         "user_roles": [str(r).lower() for r in (user_roles or []) if str(r).strip()],
@@ -284,7 +296,7 @@ def run_agent(runtime, question: str, user_roles: list[str] | None = None,
         "mcp_calls": 0,
         "started_at": _time.monotonic(),
         "timings_ms": {},
-        "steps": [],
+        "steps": ["question suspectée : motifs d'injection détectés (traitée comme donnée)"] if question_suspicious else [],
     }
     state = graph.invoke(initial, config={"recursion_limit": 20})
     total_ms = round((_time.perf_counter() - t0) * 1000.0, 1)

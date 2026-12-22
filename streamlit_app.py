@@ -901,10 +901,13 @@ def _show_answer(result: dict[str, Any]) -> None:
             for item in answer.uncertainties:
                 st.markdown(f"- {item}")
 
-    if answer.citations:
+    # Citations : ne montrer que celles dont la preuve est visible pour le rôle.
+    visible_refs = {c.ref for c in _visible_evidence(result)}
+    visible_citations = [c for c in answer.citations if c.ref in visible_refs]
+    if visible_citations:
         _section("Citations sources")
-        cols = st.columns(min(len(answer.citations), 3))
-        for i, citation in enumerate(answer.citations):
+        cols = st.columns(min(len(visible_citations), 3))
+        for i, citation in enumerate(visible_citations):
             with cols[i % len(cols)]:
                 st.markdown(
                     '<div class="md-card md-card-tight">'
@@ -925,8 +928,18 @@ def _candidate_path(candidate: Any) -> Path | None:
     return resolve_asset_path(candidate.image_path or candidate.image_relpath, settings.storage_dir)
 
 
+def _visible_evidence(result: dict[str, Any]) -> list[Any]:
+    """Preuves filtrées par les rôles de l'utilisateur AVANT affichage."""
+    from src.security.access_control import filter_candidates_for_display
+    return filter_candidates_for_display(
+        result.get("selected") or [], result.get("user_roles") or []
+    )
+
+
 def _show_evidence(result: dict[str, Any]) -> None:
-    selected = result.get("selected") or []
+    all_selected = result.get("selected") or []
+    selected = _visible_evidence(result)
+    hidden = len(all_selected) - len(selected)
     retrieval = result.get("retrieval")
 
     if retrieval is not None and getattr(retrieval, "page_ranking", None):
@@ -945,6 +958,9 @@ def _show_evidence(result: dict[str, Any]) -> None:
     if not selected:
         st.info("Aucune preuve sélectionnée.")
         return
+
+    if hidden:
+        st.caption(f"{hidden} preuve(s) masquée(s) : accès non autorisé pour votre rôle.")
 
     _section(f"Preuves utilisées ({len(selected)})")
     for idx, candidate in enumerate(selected):
@@ -1059,6 +1075,9 @@ def _run_with_progress(
     progress_placeholder.empty()
     status_placeholder.empty()
 
+    # Rôles de l'utilisateur : revérification d'accès à l'affichage (défense en
+    # profondeur — le retrieval filtre déjà dans Qdrant).
+    result["user_roles"] = list(user.roles)
     return result
 
 

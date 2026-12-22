@@ -29,6 +29,8 @@ class AgentState(TypedDict, total=False):
     tool_results: list[dict[str, Any]]
     llm_calls: int
     mcp_calls: int
+    injection_suspected: bool
+    injection_filtered: int
     started_at: float
     timings_ms: dict[str, float]
     steps: list[str]
