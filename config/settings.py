@@ -1,9 +1,4 @@
-"""Configuration centralisée de MaintiDoc.
-
-Supporte à la fois l'architecture active (src/ + streamlit_app.py) et les
-modules historiques conservés (app.py / services.runtime) en exposant tous
-les champs nécessaires avec des valeurs par défaut compatibles .env.
-"""
+"""Configuration centralisée de l'assistant RAG automobile."""
 from __future__ import annotations
 
 import os
@@ -67,11 +62,7 @@ class Settings:
     auth_users_path: Path = field(default_factory=lambda: PROJECT_ROOT / "storage" / "auth_users.json")
     mcp_data_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "storage" / "mcp")
 
-    # Arborescence historique (app.py / services.runtime)
-    demo_db_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "data" / "demo_maintenance")
     qdrant_url: str = field(default_factory=lambda: _env("MAINTIDOC_QDRANT_URL", ""))
-    visual_collection: str = "maintidoc_visual"
-    mcp_server_module: str = "src.mcp.server"
 
     # LLM actif
     ollama_host: str = field(default_factory=lambda: _env("MAINTIDOC_OLLAMA_HOST", "http://127.0.0.1:11434"))
@@ -89,13 +80,6 @@ class Settings:
     llm_think: bool = field(default_factory=lambda: _env_bool("MAINTIDOC_LLM_THINK", False))
     llm_keep_alive: str = field(default_factory=lambda: _env("MAINTIDOC_LLM_KEEP_ALIVE", "30m"))
     llm_max_attempts: int = field(default_factory=lambda: _env_int("MAINTIDOC_LLM_MAX_ATTEMPTS", 2))
-
-    # LLM historique
-    llm_backend: str = field(default_factory=lambda: _env("MAINTIDOC_LLM_BACKEND", "auto"))
-    ollama_model: str = field(default_factory=lambda: _env("MAINTIDOC_OLLAMA_MODEL", "qwen3-vl:4b-instruct"))
-    ollama_timeout: int = field(default_factory=lambda: _env_int("MAINTIDOC_OLLAMA_TIMEOUT", 240))
-    num_ctx: int = field(default_factory=lambda: _env_int("MAINTIDOC_NUM_CTX", 4096))
-    num_predict: int = field(default_factory=lambda: _env_int("MAINTIDOC_NUM_PREDICT", 700))
 
     # Embeddings actifs
     text_embedding_model: str = field(default_factory=lambda: _env("MAINTIDOC_TEXT_EMBEDDING_MODEL", "BAAI/bge-m3"))
@@ -142,12 +126,6 @@ class Settings:
     retrieval_cache_size: int = field(default_factory=lambda: _env_int("MAINTIDOC_RETRIEVAL_CACHE_SIZE", 64))
     answer_cache_size: int = field(default_factory=lambda: _env_int("MAINTIDOC_ANSWER_CACHE_SIZE", 64))
 
-    # Recherche historique
-    top_k_visual: int = field(default_factory=lambda: _env_int("MAINTIDOC_TOP_K_VISUAL", 6))
-    top_pages: int = field(default_factory=lambda: _env_int("MAINTIDOC_TOP_PAGES", 3))
-    max_images_to_llm: int = field(default_factory=lambda: _env_int("MAINTIDOC_MAX_IMAGES_TO_LLM", 1))
-    max_tool_calls: int = field(default_factory=lambda: _env_int("MAINTIDOC_MAX_TOOL_CALLS", 3))
-
     # OCR
     ocr_enabled: bool = field(default_factory=lambda: _env_bool("MAINTIDOC_OCR_ENABLED", True))
     ocr_min_text_chars: int = field(default_factory=lambda: _env_int("MAINTIDOC_OCR_MIN_TEXT_CHARS", 80))
@@ -161,6 +139,8 @@ class Settings:
 
     # MCP agentique
     mcp_max_tool_calls: int = field(default_factory=lambda: _env_int("MAINTIDOC_MCP_MAX_TOOL_CALLS", 3))
+    agent_max_llm_calls: int = field(default_factory=lambda: _env_int("MAINTIDOC_AGENT_MAX_LLM_CALLS", 6))
+    agent_global_timeout_seconds: float = field(default_factory=lambda: _env_float("MAINTIDOC_AGENT_GLOBAL_TIMEOUT_SECONDS", 60.0))
     agent_tools_enabled: bool = field(default_factory=lambda: _env_bool("MAINTIDOC_AGENT_TOOLS_ENABLED", True))
     fast_mcp_direct_answer: bool = field(default_factory=lambda: _env_bool("MAINTIDOC_FAST_MCP_DIRECT_ANSWER", True))
     controlled_rewrite_enabled: bool = field(default_factory=lambda: _env_bool("MAINTIDOC_CONTROLLED_REWRITE_ENABLED", True))
@@ -179,7 +159,7 @@ class Settings:
             self.project_root, self.data_dir, self.storage_dir, self.documents_dir,
             self.processed_dir, self.images_dir, self.qdrant_path, self.tickets_dir,
             self.mlruns_dir, self.eval_dataset_path.parent, self.auth_users_path.parent,
-            self.mcp_data_dir, self.demo_db_dir,
+            self.mcp_data_dir,
         ]:
             try:
                 Path(d).mkdir(parents=True, exist_ok=True)

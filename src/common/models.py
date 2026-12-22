@@ -140,6 +140,7 @@ class GeneratedAnswer(BaseModel):
     citations: list[Citation] = Field(default_factory=list)
     uncertainties: list[str] = Field(default_factory=list)
     clarification_question: Optional[str] = None
+    proposed_action: Optional[str] = None
     raw_response: Optional[str] = None
 
 

@@ -387,6 +387,9 @@ class MaintiDocRuntime:
             "tool_results": tool_results,
             "timings_ms": state.get("timings_ms") or {},
             "error": state.get("error"),
+            "llm_calls": state.get("llm_calls") or 0,
+            "mcp_calls": state.get("mcp_calls") or 0,
+            "proposed_action": getattr(answer_obj, "proposed_action", None),
         }
 
     @property

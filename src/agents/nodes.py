@@ -19,6 +19,68 @@ AMBIGUOUS_PATTERNS = [
     r"^(ça|cela|ceci|ça va|ok|bonjour|salut)\b",
     r"\b(truc|machin|bidule|problème|souci|panne)\b",
 ]
+
+# Clarification véhicule : mention d'un véhicule sans identifiant exploitable.
+_VEHICLE_MENTION_RE = re.compile(
+    r"\b(voiture|vehicule|véhicule|auto|clio|transit|golf|308|3008|megane|berlingo|"
+    r"polo|focus|yaris|corolla|206|307|captur|scenic)\b",
+    re.IGNORECASE,
+)
+_INTENT_NEEDS_VEHICLE = {"equipment_history", "ticket_preparation"}
+
+
+def _has_vehicle_id(question: str) -> bool:
+    from src.agents.workflow import EQUIPMENT_REGEX
+    return bool(EQUIPMENT_REGEX.search(question or ""))
+
+
+def _clarification_for(question: str, user_images: list[bytes] | None) -> tuple[str, str] | None:
+    """Retourne (kind, question de clarification) si une précision est requise."""
+    q = (question or "").strip()
+    # Photo fournie sans question exploitable -> photo illisible / à décrire.
+    if user_images and len(q) < 8:
+        return (
+            "photo_illisible",
+            "La photo fournie ne suffit pas à identifier la panne : pouvez-vous décrire le symptôme "
+            "(voyant allumé, bruit, fuite…) ou reprendre la photo plus nette ?",
+        )
+    from src.agents.workflow import classify_intent
+    intent, _ = classify_intent(q)
+    if intent in _INTENT_NEEDS_VEHICLE and not _has_vehicle_id(q):
+        return (
+            "vehicule_manquant",
+            "Pour quel véhicule ? Indiquez l'identifiant (ex. VEH-2000) ou la marque, le modèle et l'année.",
+        )
+    # Question véhicule sans identifiant : marque/modèle/année utiles à la réponse.
+    if intent == "manual_question" and _VEHICLE_MENTION_RE.search(q) and not _has_vehicle_id(q):
+        return (
+            "vehicule_attributs",
+            "Pouvez-vous préciser la marque, le modèle et l'année du véhicule concerné ?",
+        )
+    return None
+
+
+def _global_timeout_exceeded(state: AgentState, runtime: AgentRuntime) -> bool:
+    """Timeout global 60 s (hors attente humaine : mesuré dans run_agent uniquement)."""
+    limit = float(getattr(runtime.settings, "agent_global_timeout_seconds", 60.0) or 60.0)
+    started = state.get("started_at")
+    if started is None or limit <= 0:
+        return False
+    return (time.monotonic() - float(started)) > limit
+
+
+def _timeout_answer(state: AgentState, node: str) -> dict[str, Any]:
+    steps = _step(state, f"{node} : délai global dépassé")
+    return {
+        "status": "error",
+        "error": "Délai global dépassé",
+        "answer": GeneratedAnswer(
+            status=AnswerStatus.ERROR,
+            answer="La demande a dépassé le délai global autorisé ; elle n'a pas pu aboutir.",
+            uncertainties=["Timeout global atteint (60 s hors attente humaine)."],
+        ),
+        "steps": steps,
+    }
 _DOC_MIXED_RE = re.compile(
     r"\b(manuel|proc[ée]dure|sch[ée]ma|figure|que signifie|signification|comment v[ée]rifier|tableau|page|selon le|"
     r"guide|documentation|diagnostic|sympt[oô]me|phare|projecteur|sonde|capteur|compresseur|[ée]chappement|"
@@ -109,9 +171,30 @@ def _step(state: AgentState, message: str) -> list[str]:
 def analyze_question(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
     question = (state.get("question") or "").strip()
     visual_query = (state.get("visual_query") or "").strip() or None
+    user_images = state.get("user_images")
     lowered = question.lower()
-    ambiguous = len(question) < 8 or any(re.search(p, lowered) for p in AMBIGUOUS_PATTERNS)
     steps = _step(state, "analyse de la question")
+
+    clarification = _clarification_for(question, user_images)
+    ambiguous = len(question) < 8 or any(re.search(p, lowered) for p in AMBIGUOUS_PATTERNS)
+    if clarification is not None:
+        kind, question_text = clarification
+        steps.append(f"clarification ciblée ({kind})")
+        return {
+            "question": question,
+            "visual_query": visual_query,
+            "needs_clarification": True,
+            "clarification_question": question_text,
+            "status": "needs_clarification",
+            "answer": GeneratedAnswer(
+                status=AnswerStatus.NEEDS_CLARIFICATION,
+                answer="Une précision est nécessaire avant de répondre.",
+                clarification_question=question_text,
+                uncertainties=[f"Clarification requise : {kind}."],
+                proposed_action=f"clarify_{kind}",
+            ),
+            "steps": steps,
+        }
     if ambiguous:
         steps.append("question ambiguë : clarification demandée")
         return {
@@ -125,6 +208,7 @@ def analyze_question(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]
                 answer="La question est trop ambiguë pour être documentaire.",
                 clarification_question="Pouvez-vous préciser le document, la page, le composant ou le code défaut concerné ?",
                 uncertainties=["Clarification requise avant recherche."],
+                proposed_action="clarify_ambiguous",
             ),
             "steps": steps,
         }
@@ -152,14 +236,22 @@ def plan_mcp_tools(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
 
 
 def execute_mcp_tools(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
+    if _global_timeout_exceeded(state, runtime):
+        return _timeout_answer(state, "exécution outils MCP")
     t0 = time.perf_counter()
     planned = list(state.get("planned_tools") or [])
+    # Compteur MCP : borne dure à mcp_max_tool_calls (déjà côté planification,
+    # revérifié ici pour les états reconstruits).
+    max_calls = max(1, int(getattr(runtime.settings, "mcp_max_tool_calls", 3)))
+    already = int(state.get("mcp_calls") or 0)
+    planned = planned[: max(0, max_calls - already)]
     results = agent_tools.execute_tools(
         planned,
         runtime.settings,
         actor=state.get("actor") or "agent",
         roles=state.get("user_roles") or [],
     )
+    mcp_calls = already + len(results)
     elapsed = (time.perf_counter() - t0) * 1000.0
     ok = sum(1 for r in results if r.get("ok"))
     steps = _step(state, f"exécution outils MCP : {ok}/{len(results)} succès ({elapsed:.0f} ms)")
@@ -168,8 +260,12 @@ def execute_mcp_tools(state: AgentState, runtime: AgentRuntime) -> dict[str, Any
     if getattr(runtime.settings, "fast_mcp_direct_answer", True) and _is_pure_operational_query(state, results):
         text = _format_mcp_answer(results)
         steps.append("réponse opérationnelle directe MCP (sans appel LLM)")
+        proposed = "create_repair_order" if any(
+            r.get("tool") == "prepare_repair_order" and r.get("ok") for r in results
+        ) else None
         return {
             "tool_results": results,
+            "mcp_calls": mcp_calls,
             "mcp_only": True,
             "status": "answered",
             "answer": GeneratedAnswer(
@@ -177,6 +273,7 @@ def execute_mcp_tools(state: AgentState, runtime: AgentRuntime) -> dict[str, Any
                 answer=text,
                 citations=[],
                 uncertainties=["Réponse construite directement depuis les données opérationnelles simulées (MCP)."],
+                proposed_action=proposed,
             ),
             "timings_ms": timings,
             "steps": steps,
@@ -184,6 +281,7 @@ def execute_mcp_tools(state: AgentState, runtime: AgentRuntime) -> dict[str, Any
 
     return {
         "tool_results": results,
+        "mcp_calls": mcp_calls,
         "mcp_only": False,
         "timings_ms": timings,
         "steps": steps,
@@ -221,6 +319,8 @@ def rewrite_query(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
 
 
 def retrieve_evidence(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
+    if _global_timeout_exceeded(state, runtime):
+        return _timeout_answer(state, "recherche")
     t0 = time.perf_counter()
     attempts = int(state.get("attempts", 0)) + 1
     question = state.get("rewritten_question") or state.get("question") or ""
@@ -319,6 +419,25 @@ def select_evidence(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
 
 
 def generate_answer(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
+    if _global_timeout_exceeded(state, runtime):
+        return _timeout_answer(state, "génération")
+    # Compteur d'appels modèle : borne dure à agent_max_llm_calls (défaut 6).
+    max_llm = max(1, int(getattr(runtime.settings, "agent_max_llm_calls", 6)))
+    llm_calls = int(state.get("llm_calls") or 0)
+    if llm_calls >= max_llm:
+        steps = _step(state, f"génération ignorée : limite de {max_llm} appels modèle atteinte")
+        return {
+            "status": "error",
+            "error": "Limite d'appels modèle atteinte",
+            "llm_calls": llm_calls,
+            "answer": GeneratedAnswer(
+                status=AnswerStatus.ERROR,
+                answer="La limite d'appels au modèle a été atteinte ; réponse non générée.",
+                uncertainties=[f"Maximum {max_llm} appels modèle par question atteint."],
+                proposed_action="retry_or_clarify",
+            ),
+            "steps": steps,
+        }
     t0 = time.perf_counter()
     question = state.get("question") or ""
     selected = list(state.get("selected") or [])
@@ -349,7 +468,8 @@ def generate_answer(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
                 "steps": _step(state, f"génération échouée : {exc}")}
     elapsed = (time.perf_counter() - t0) * 1000.0
     steps = _step(state, f"génération terminée : {enum_value(answer.status)} ({elapsed:.0f} ms)")
-    return {"answer": answer, "status": enum_value(answer.status), "timings_ms": _timings(state, "generation_ms", elapsed), "steps": steps}
+    return {"answer": answer, "status": enum_value(answer.status), "llm_calls": llm_calls + 1,
+            "timings_ms": _timings(state, "generation_ms", elapsed), "steps": steps}
 
 
 def verify_answer(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
@@ -381,5 +501,9 @@ def verify_answer(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
             answer.uncertainties.append("La réponse affirmative n'a pas pu être reliée à une preuve valide.")
 
     status = answer.status.value if hasattr(answer.status, "value") else str(answer.status)
+    # proposed_action : ordre de réparation proposé si un brouillon MCP a réussi.
+    if answer.proposed_action is None and agent_tools.has_successful_tools(state.get("tool_results")):
+        if any(r.get("tool") == "prepare_repair_order" and r.get("ok") for r in state.get("tool_results") or []):
+            answer.proposed_action = "create_repair_order"
     steps.append(f"vérification : {status}, {len(valid_citations)} citation(s) valide(s)")
     return {"answer": answer, "status": status, "steps": steps}

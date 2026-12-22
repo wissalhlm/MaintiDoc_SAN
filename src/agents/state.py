@@ -27,5 +27,8 @@ class AgentState(TypedDict, total=False):
     actor: Optional[str]
     planned_tools: list[dict[str, Any]]
     tool_results: list[dict[str, Any]]
+    llm_calls: int
+    mcp_calls: int
+    started_at: float
     timings_ms: dict[str, float]
     steps: list[str]
