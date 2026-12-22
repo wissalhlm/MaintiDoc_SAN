@@ -132,8 +132,9 @@ def _call_tool(spec: dict[str, Any], settings: Settings, actor: str,
     if name == "get_open_repair_orders":
         return client.get_open_repair_orders(args.get("vehicle_id") or args.get("equipment_id") or "")
     if name == "prepare_repair_order":
-        # Brouillon local uniquement : la création réelle exige un jeton
-        # d'approbation humaine (create_repair_order côté serveur MCP).
+        # Brouillon persisté dans la file de revue humaine (tickets.json) :
+        # la création réelle exige ensuite un jeton d'approbation HMAC
+        # (create_repair_order côté serveur MCP).
         vehicle_id = (args.get("vehicle_id") or args.get("equipment_id") or "").strip().upper()
         if not vehicle_id:
             raise SecurityError("Véhicule non identifié : impossible de préparer l'ordre de réparation.")
@@ -141,22 +142,31 @@ def _call_tool(spec: dict[str, Any], settings: Settings, actor: str,
         description = (args.get("description") or "").strip()
         if len(title) < 3 or len(description) < 10:
             raise SecurityError("Titre ou description trop court pour un ordre de réparation.")
-        import hashlib
-        draft_id = "DRAFT-" + hashlib.sha256(
-            f"{vehicle_id}|{title}|{description}".encode("utf-8")
-        ).hexdigest()[:12].upper()
+        from src.mcp.store import MCPStore
+        store = MCPStore(settings)
+        idem = args.get("idempotency_key") or _idempotency_key(vehicle_id, title, description)
+        ticket = store.create_ticket_draft(
+            equipment_id=vehicle_id,
+            title=title,
+            description=description,
+            priority=args.get("priority") or "medium",
+            evidence_refs=args.get("evidence_refs") or [],
+            idempotency_key=idem,
+            created_by=actor,
+        )
         return {
             "ok": True,
-            "status": "pending_approval",
-            "draft_id": draft_id,
+            "status": ticket.get("status", "pending_approval"),
+            "draft_id": ticket["ticket_id"],
+            "ticket_id": ticket["ticket_id"],
             "vehicle_id": vehicle_id,
             "title": title,
             "description": description,
-            "priority": args.get("priority") or "medium",
-            "evidence_refs": args.get("evidence_refs") or [],
-            "idempotency_key": args.get("idempotency_key"),
+            "priority": ticket.get("priority", "medium"),
+            "evidence_refs": ticket.get("evidence_refs") or [],
+            "idempotency_key": idem,
             "created_by": actor,
-            "note": "Brouillon uniquement — création réelle après approbation humaine via create_repair_order (jeton HMAC).",
+            "note": "Brouillon déposé dans la file de revue — création réelle après approbation humaine via create_repair_order (jeton HMAC).",
         }
     raise SecurityError(f"Outil MCP inconnu : {name}")
 

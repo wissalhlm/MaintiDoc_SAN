@@ -60,5 +60,7 @@ def test_workflow_prepares_repair_order_draft_only(tmp_settings):
     draft = prepared[0]["data"]
     assert draft["status"] == "pending_approval"
     assert draft["vehicle_id"] == "VEH-2000"
-    assert draft["draft_id"].startswith("DRAFT-")
+    # Brouillon persisté dans la file de revue (ticket TKT-…), pas de création réelle.
+    assert draft["draft_id"].startswith("TKT-")
+    assert draft["ticket_id"] == draft["draft_id"]
     assert out["status"] == "answered"
