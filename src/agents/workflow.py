@@ -279,6 +279,7 @@ def _invoke_with_optional_langsmith_tracing(graph, initial):
         "mcp_calls": f"{int(initial.get('mcp_calls') or 0)}/3",
         "status": "running",
         "user_role": user_roles,
+        "thread_id": str(initial.get("conversation_id") or "default"),
     }
     config = {
         "recursion_limit": 20,
@@ -324,7 +325,14 @@ def _invoke_with_optional_langsmith_tracing(graph, initial):
 
         return hide_order_request_content(redacted)
 
-    project_name = os.environ.get("LANGSMITH_PROJECT", "").strip() or "maintidoc"
+    # Workspace agent-based : LANGSMITH_AGENT_ID + LANGSMITH_AGENT_ENVIRONMENT
+    # adressent les traces (on ne passe alors PAS de project_name, qui
+    # primerait sur l'adressage agent et enverrait les traces vers un projet
+    # legacy). Sinon, repli projet via LANGSMITH_PROJECT (défaut "maintidoc").
+    if os.environ.get("LANGSMITH_AGENT_ID", "").strip():
+        project_name = None
+    else:
+        project_name = os.environ.get("LANGSMITH_PROJECT", "").strip() or "maintidoc"
     client = Client(api_key=api_key, anonymizer=trace_anonymizer)
     try:
         with tracing_v2_enabled(project_name=project_name, client=client):

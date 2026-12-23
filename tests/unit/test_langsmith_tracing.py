@@ -197,6 +197,29 @@ def test_redaction_masks_repair_order_fields_and_credentials():
     assert "raw description" not in redacted["serialized_order"]
 
 
+def test_agent_addressing_skips_project_name_and_sets_thread_id(monkeypatch):
+    """Workspace agent-based : pas de project_name (il primerait sur
+    LANGSMITH_AGENT_ID) et thread_id = conversation_id dans les métadonnées."""
+    created = _enable_tracing(monkeypatch)
+    monkeypatch.setenv("LANGSMITH_AGENT_ID", "maintidoc")
+    monkeypatch.setenv("LANGSMITH_AGENT_ENVIRONMENT", "local")
+    monkeypatch.setenv("LANGSMITH_PROJECT", "ne-doit-pas-etre-utilise")
+
+    initial = {
+        "selected_agents": ["agent_documentaire"],
+        "user_roles": [],
+        "conversation_id": "conv-42",
+    }
+    graph = _FakeGraph()
+    workflow._invoke_with_optional_langsmith_tracing(graph, initial)
+
+    # Workspace agent-based : project_name désactivé pour ne pas primer
+    # sur LANGSMITH_AGENT_ID / LANGSMITH_AGENT_ENVIRONMENT.
+    assert created["tracing_v2"]["project_name"] is None
+    # thread_id = conversation_id dans les métadonnées du run racine.
+    assert graph.calls[0][1]["metadata"]["thread_id"] == "conv-42"
+
+
 def test_project_fully_functional_without_langsmith(monkeypatch):
     """Sans tracing ni clé : exécution identique, aucun effet de bord."""
     monkeypatch.setenv("LANGSMITH_TRACING", "false")

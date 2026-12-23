@@ -15,6 +15,9 @@ def disable_langsmith_tracing(monkeypatch):
     """LangSmith désactivé par défaut dans toute la suite de tests."""
     monkeypatch.setenv("LANGSMITH_TRACING", "false")
     monkeypatch.delenv("LANGSMITH_API_KEY", raising=False)
+    monkeypatch.delenv("LANGSMITH_AGENT_ID", raising=False)
+    monkeypatch.delenv("LANGSMITH_AGENT_ENVIRONMENT", raising=False)
+    monkeypatch.delenv("LANGSMITH_ENDPOINT", raising=False)
 
 
 @pytest.fixture
