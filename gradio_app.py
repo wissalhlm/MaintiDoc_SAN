@@ -360,7 +360,7 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
                 gr.update(visible=not is_admin),  # monitoring_denied
             )
 
-        login_button.click(
+        login_event = login_button.click(
             do_login,
             inputs=[username, password, session, chat],
             outputs=[session, login_status, chat, login_panel, workspace,
@@ -369,17 +369,20 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
 
         # ---------------------------------------------------------- logout ---
         def do_logout(state: dict, history: list):
-            return ({}, "Session fermée.", history,
+            return ({}, "Session fermée.", [],
                     gr.update(visible=True), gr.update(visible=False),
-                    "", "", None, gr.update(visible=False), "",
+                    "", "", "", [], "", None, "", "", "",
+                    None, gr.update(visible=False), "",
                     gr.update(visible=False), gr.update(visible=True))
 
         logout_button.click(
             do_logout,
             inputs=[session, chat],
             outputs=[session, login_status, chat, login_panel, workspace,
-                     user_label, approval_result, proposed_order, approve_button,
-                     monitoring_status, monitoring_panel, monitoring_denied],
+                     user_label, username, password, chatbot, question, image,
+                     citations, approval_note, approval_result, proposed_order,
+                     approve_button, monitoring_status, monitoring_panel,
+                     monitoring_denied],
         )
 
         # ------------------------------------------------------------- ask ---
@@ -479,6 +482,18 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
                 f"Données réelles actualisées — {time.strftime('%H:%M:%S')}",
             )
 
+        def on_login_monitoring(state: dict, ev: str, actor: str):
+            if (state or {}).get("role") != "admin":
+                return _monitoring_empty("")
+            return on_refresh(state, ev, actor)
+
+        login_event.then(
+            on_login_monitoring,
+            inputs=[session, event_filter, actor_filter],
+            outputs=[services_df, agents_df, mcp_df, tickets_df, logs_df,
+                     monitoring_status],
+        )
+
         refresh_button.click(
             on_refresh,
             inputs=[session, event_filter, actor_filter],
@@ -490,5 +505,7 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
 
 
 if __name__ == "__main__":
-    build_app().launch(server_name="0.0.0.0", server_port=7860, show_error=True,
-                       theme=THEME, css=CSS)
+    build_app().launch(
+        server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"),
+        server_port=7860, show_error=True,
+        theme=THEME, css=CSS)
