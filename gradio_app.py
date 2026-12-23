@@ -108,8 +108,8 @@ def _citation_html(citations: list[dict], token: str) -> str:
         url = (f"{base}/v1/documents/{quote(document_id, safe='')}/source"
                f"?access_token={quote(token, safe='')}#page={page}")
         cards.append(
-            '<div style="padding:10px;margin:6px 0;border:1px solid #dbe3ee;'
-            'border-radius:8px">'
+            '<div style="padding:10px;margin:6px 0;border-left:3px solid #3d8fc7;'
+            'background:var(--block-background-fill)">'
             f"<strong>{ref}</strong><br>"
             f'<a href="{html.escape(url, quote=True)}" target="_blank" '
             'rel="noopener">Ouvrir la source'
@@ -216,6 +216,50 @@ def _monitoring_empty(message: str):
             gr.update(), message)
 
 
+# ----------------------------------------------------------------- style ----
+THEME = gr.themes.Base(
+    primary_hue="blue",
+    neutral_hue="slate",
+    radius_size="sm",
+    font=[gr.themes.GoogleFont("IBM Plex Sans"), "Segoe UI", "sans-serif"],
+    font_mono=[gr.themes.GoogleFont("IBM Plex Mono"), "Consolas", "monospace"],
+).set(
+    body_background_fill="#f3f5f7",
+    body_background_fill_dark="#0f1720",
+    block_background_fill="#ffffff",
+    block_background_fill_dark="#17222e",
+    block_border_color="#d9dfe6",
+    block_border_color_dark="#2b3a4a",
+    button_primary_background_fill="#1d5c8a",
+    button_primary_background_fill_hover="#17496e",
+    button_primary_background_fill_dark="#2a74aa",
+    button_primary_background_fill_hover_dark="#3385c0",
+    button_primary_text_color="#ffffff",
+    color_accent="#1d5c8a",
+)
+
+CSS = """
+.gradio-container { max-width: 1240px !important; margin: 0 auto !important; }
+#app-header { background: #14283c; border-bottom: 3px solid #3d8fc7;
+  border-radius: 6px; padding: 18px 24px; }
+#app-header h1 { color: #ffffff; font-size: 1.5rem; font-weight: 600; margin: 0; }
+#app-header p { color: #b9c9d9; margin: 4px 0 0; }
+#login-card { max-width: 420px; width: 100%; margin: 48px auto;
+  background: var(--block-background-fill); padding: 24px;
+  border: 1px solid var(--block-border-color); border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(20, 40, 60, .08); }
+#user-bar { align-items: center; justify-content: space-between;
+  border-bottom: 1px solid var(--block-border-color); padding-bottom: 8px; }
+#logout { flex: 0 0 auto; min-width: 150px; }
+#refresh { align-self: flex-end; width: auto; min-width: 160px; }
+.section-title h3 { font-size: 1rem; font-weight: 600; margin: 12px 0 0; }
+footer { display: none !important; }
+"""
+
+HEADER = """<div id="app-header"><h1>MaintiDoc</h1>
+<p>Assistant de maintenance automobile</p></div>"""
+
+
 # ------------------------------------------------------------------ UI -----
 def build_app(settings: Settings | None = None) -> gr.Blocks:
     settings = settings or get_settings()
@@ -225,9 +269,9 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
         chat = gr.State([])
         proposed_order = gr.State(None)
 
-        gr.Markdown("# MaintiDoc — Assistant de maintenance automobile")
+        gr.HTML(HEADER, padding=False)
 
-        with gr.Column() as login_panel:
+        with gr.Column(elem_id="login-card") as login_panel:
             gr.Markdown("## Connexion")
             username = gr.Textbox(label="Utilisateur")
             password = gr.Textbox(label="Mot de passe", type="password")
@@ -235,50 +279,56 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
             login_status = gr.Markdown()
 
         with gr.Column(visible=False) as workspace:
-            with gr.Row():
+            with gr.Row(elem_id="user-bar"):
                 user_label = gr.Markdown()
-                logout_button = gr.Button("Se déconnecter")
+                logout_button = gr.Button("Se déconnecter", size="sm",
+                                          scale=0, elem_id="logout")
 
             with gr.Tabs():
                 # ------------------------------------------------ A. Assistant
                 with gr.Tab("Assistant"):
-                    chatbot = gr.Chatbot(label="Conversation", height=420)
                     with gr.Row():
-                        question = gr.Textbox(
-                            label="Question", scale=4,
-                            placeholder="Posez une question sur la documentation automobile")
-                        image = gr.Image(label="Photo (optionnelle)", type="filepath",
-                                         scale=1, height=140)
-                    ask_button = gr.Button("Envoyer", variant="primary")
-                    citations = gr.HTML(label="Citations et sources")
-                    approval_note = gr.Markdown()
-                    approve_button = gr.Button("Approuver et créer l'ordre",
-                                               variant="stop", visible=False)
-                    approval_result = gr.Markdown()
+                        with gr.Column(scale=3, min_width=420):
+                            chatbot = gr.Chatbot(label="Conversation", height=480)
+                            question = gr.Textbox(
+                                label="Question",
+                                placeholder="Posez une question sur la documentation automobile")
+                            ask_button = gr.Button("Envoyer", variant="primary")
+                        with gr.Column(scale=1, min_width=260):
+                            image = gr.Image(label="Photo (optionnelle)",
+                                             type="filepath", height=180)
+                            gr.Markdown("### Citations et sources",
+                                        elem_classes="section-title")
+                            citations = gr.HTML()
+                            approval_note = gr.Markdown()
+                            approve_button = gr.Button("Approuver et créer l'ordre",
+                                                       variant="primary", visible=False)
+                            approval_result = gr.Markdown()
 
                 # ------------------------------------------------ B. Monitoring
                 with gr.Tab("Monitoring"):
                     monitoring_denied = gr.Markdown(
                         "⛔ Monitoring réservé aux administrateurs.", visible=False)
                     with gr.Column(visible=False) as monitoring_panel:
-                        gr.Markdown("### État des services")
+                        gr.Markdown("### État des services", elem_classes="section-title")
                         services_df = gr.Dataframe(
                             headers=["Service", "État", "Détail", "Latence"],
                             datatype=["str"] * 4, interactive=False)
-                        refresh_button = gr.Button("Actualiser", variant="secondary")
-                        gr.Markdown("### Agents (metrics.jsonl)")
+                        refresh_button = gr.Button("Actualiser", variant="secondary",
+                                                   size="sm", elem_id="refresh")
+                        gr.Markdown("### Agents (metrics.jsonl)", elem_classes="section-title")
                         agents_df = gr.Dataframe(
                             headers=["Indicateur", "Valeur", "", "", "", ""],
                             datatype=["str"] * 6, interactive=False)
-                        gr.Markdown("### Appels MCP (audit)")
+                        gr.Markdown("### Appels MCP (audit)", elem_classes="section-title")
                         mcp_df = gr.Dataframe(
                             headers=["Outil", "Total", "OK", "Échecs", "Durée moy."],
                             datatype=["str"] * 5, interactive=False)
-                        gr.Markdown("### Tickets (file de revue)")
+                        gr.Markdown("### Tickets (file de revue)", elem_classes="section-title")
                         tickets_df = gr.Dataframe(
                             headers=["Ticket", "Véhicule", "Titre", "Statut", "Par"],
                             datatype=["str"] * 5, interactive=False)
-                        gr.Markdown("### Logs d'audit")
+                        gr.Markdown("### Logs d'audit", elem_classes="section-title")
                         with gr.Row():
                             event_filter = gr.Textbox(label="Filtre événement", scale=1)
                             actor_filter = gr.Textbox(label="Filtre acteur", scale=1)
@@ -440,4 +490,5 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
 
 
 if __name__ == "__main__":
-    build_app().launch(server_name="0.0.0.0", server_port=7860, show_error=True)
+    build_app().launch(server_name="0.0.0.0", server_port=7860, show_error=True,
+                       theme=THEME, css=CSS)
