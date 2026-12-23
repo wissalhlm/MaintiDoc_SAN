@@ -6,9 +6,12 @@
 """
 from __future__ import annotations
 
+import os
 import re
 from typing import Literal, TypedDict
+from uuid import uuid4
 
+from langchain_core.runnables import RunnableLambda
 from langgraph.graph import END, START, StateGraph
 
 from config.logging_config import get_logger
@@ -164,99 +167,177 @@ def parse_ticket_draft_from_query(query: str) -> dict:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# API agentique active (src.agents.nodes / state) — streamlit_app, scripts,
+# API agentique active (src.agents.nodes / state) — gradio_app, scripts,
 # évaluation, couche de compatibilité runtime.
 # ═══════════════════════════════════════════════════════════════════════════
 
 def build_workflow(runtime):
-    """Compile le graphe agentique actif (analyse → outils MCP → retrieval/boucle → LLM → vérif)."""
+    """Compile the orchestrator and its three named LangGraph worker nodes."""
     from src.agents.nodes import (
-        analyze_question,
-        execute_mcp_tools,
-        generate_answer,
-        plan_mcp_tools,
-        retrieve_evidence,
-        rewrite_query,
-        select_evidence,
+        agent_documentaire,
+        agent_maintenance,
+        agent_vision,
+        orchestrate_agents,
         verify_answer,
     )
     from src.agents.state import AgentState
 
-    # Les nœuds attendent (state, runtime) ; on les encapsule pour que LangGraph
-    # n'injecte pas son propre objet Runtime dans le paramètre `runtime`.
-    def _node(fn):
+    def named_node(name, tag, fn, *, advances_agent=False):
         def call(state):
-            return fn(state, runtime)
-        return call
+            result = dict(fn(state, runtime))
+            if advances_agent:
+                result["agent_index"] = int(state.get("agent_index", 0)) + 1
+            return result
 
-    def route_after_analyze(state):
+        return RunnableLambda(call).with_config(
+            {"run_name": name, "tags": [tag]}
+        )
+
+    def next_step(state):
         if state.get("needs_clarification") or state.get("status") == "needs_clarification":
             return "end"
-        return "plan_tools"
-
-    def route_after_tools(state):
-        if state.get("mcp_only"):
-            return "verify_answer"
-        return "retrieve"
-
-    def route_after_retrieve(state):
-        status = state.get("status")
-        if status == "retrieved":
-            return "select_evidence"
-        if status == "needs_rewrite":
-            return "rewrite_query"
-        if status in {"insufficient_evidence", "answered"}:
-            return "verify_answer"
-        return "end"
-
-    def route_after_select(state):
-        if state.get("status") == "evidence_selected":
-            return "generate_answer"
-        if state.get("status") in {"insufficient_evidence", "answered"}:
-            return "verify_answer"
-        return "end"
+        if state.get("status") == "error":
+            return "end"
+        agents = state.get("selected_agents") or []
+        index = int(state.get("agent_index", 0))
+        if index >= len(agents):
+            return "verify"
+        return agents[index]
 
     workflow = StateGraph(AgentState)
-    workflow.add_node("analyze", _node(analyze_question))
-    workflow.add_node("plan_tools", _node(plan_mcp_tools))
-    workflow.add_node("execute_tools", _node(execute_mcp_tools))
-    workflow.add_node("retrieve", _node(retrieve_evidence))
-    workflow.add_node("rewrite_query", _node(rewrite_query))
-    workflow.add_node("select_evidence", _node(select_evidence))
-    workflow.add_node("generate", _node(generate_answer))
-    workflow.add_node("verify", _node(verify_answer))
-
-    workflow.add_edge(START, "analyze")
-    workflow.add_conditional_edges(
-        "analyze",
-        route_after_analyze,
-        {"end": END, "plan_tools": "plan_tools"},
+    workflow.add_node(
+        "orchestrateur",
+        named_node("orchestrateur", "agent:orchestrateur", orchestrate_agents),
     )
-    workflow.add_edge("plan_tools", "execute_tools")
-    workflow.add_conditional_edges(
-        "execute_tools",
-        route_after_tools,
-        {"verify_answer": "verify", "retrieve": "retrieve"},
+    workflow.add_node(
+        "agent_documentaire",
+        named_node(
+            "agent_documentaire",
+            "agent:documentaire",
+            agent_documentaire,
+            advances_agent=True,
+        ),
     )
-    workflow.add_conditional_edges(
-        "retrieve",
-        route_after_retrieve,
-        {
-            "select_evidence": "select_evidence",
-            "rewrite_query": "rewrite_query",
-            "verify_answer": "verify",
-            "end": END,
-        },
+    workflow.add_node(
+        "agent_vision",
+        named_node(
+            "agent_vision",
+            "agent:vision",
+            agent_vision,
+            advances_agent=True,
+        ),
     )
-    workflow.add_edge("rewrite_query", "retrieve")
-    workflow.add_conditional_edges(
-        "select_evidence",
-        route_after_select,
-        {"generate_answer": "generate", "verify_answer": "verify", "end": END},
+    workflow.add_node(
+        "agent_maintenance",
+        named_node(
+            "agent_maintenance",
+            "agent:maintenance",
+            agent_maintenance,
+            advances_agent=True,
+        ),
     )
-    workflow.add_edge("generate", "verify")
-    workflow.add_edge("verify", END)
+    workflow.add_node(
+        "verify_answer",
+        named_node("verify_answer", "stage:verification", verify_answer),
+    )
+    path_map = {
+        "agent_documentaire": "agent_documentaire",
+        "agent_vision": "agent_vision",
+        "agent_maintenance": "agent_maintenance",
+        "verify": "verify_answer",
+        "end": END,
+    }
+    workflow.add_edge(START, "orchestrateur")
+    workflow.add_conditional_edges(
+        "orchestrateur", next_step, path_map,
+    )
+    for name in ("agent_maintenance", "agent_documentaire", "agent_vision"):
+        workflow.add_conditional_edges(name, next_step, path_map)
+    workflow.add_edge("verify_answer", END)
     return workflow.compile()
+
+
+def _invoke_with_optional_langsmith_tracing(graph, initial):
+    """Invoke LangGraph avec traces LangSmith uniquement après opt-in explicite.
+
+    Activé seulement si ``LANGSMITH_TRACING=true`` ET ``LANGSMITH_API_KEY``
+    sont définis. Toutes les données envoyées passent par
+    ``redact_sensitive_data`` ; pour agent_maintenance, le contenu des
+    demandes d'ordres (question/historique/réponse) est masqué en plus.
+    Désactivé ou sans clé : exécution normale, aucun client créé.
+    """
+    selected_agents = list(initial.get("selected_agents") or [])
+    user_roles = list(initial.get("user_roles") or [])
+    tags = ["agent:orchestrateur"] + [
+        f"agent:{name.removeprefix('agent_')}" for name in selected_agents
+    ]
+    run_id = uuid4()
+    metadata = {
+        "selected_agents": selected_agents,
+        "routing_reason": initial.get("routing_reason", ""),
+        "llm_calls": f"{int(initial.get('llm_calls') or 0)}/6",
+        "mcp_calls": f"{int(initial.get('mcp_calls') or 0)}/3",
+        "status": "running",
+        "user_role": user_roles,
+    }
+    config = {
+        "recursion_limit": 20,
+        "run_id": run_id,
+        "run_name": "run_agent",
+        "tags": tags,
+        "metadata": metadata,
+    }
+
+    api_key = os.environ.get("LANGSMITH_API_KEY", "").strip()
+    tracing_enabled = os.environ.get("LANGSMITH_TRACING", "").strip().lower() == "true"
+    if not tracing_enabled or not api_key:
+        try:
+            from langsmith.run_helpers import tracing_context
+        except ImportError:
+            return graph.invoke(initial, config=config)
+        with tracing_context(enabled=False):
+            return graph.invoke(initial, config=config)
+
+    from langchain_core.tracers.context import tracing_v2_enabled
+    from langsmith import Client
+    from src.security.redaction import redact_sensitive_data
+
+    def trace_anonymizer(payload):
+        redacted = redact_sensitive_data(payload)
+        if not (
+            "agent_maintenance" in selected_agents
+            or initial.get("maintenance_trace_redaction")
+        ):
+            return redacted
+
+        def hide_order_request_content(value):
+            if isinstance(value, dict):
+                return {
+                    key: "[REDACTED]"
+                    if str(key).lower() in {"question", "history", "answer", "raw_response"}
+                    else hide_order_request_content(item)
+                    for key, item in value.items()
+                }
+            if isinstance(value, list):
+                return [hide_order_request_content(item) for item in value]
+            return value
+
+        return hide_order_request_content(redacted)
+
+    project_name = os.environ.get("LANGSMITH_PROJECT", "").strip() or "maintidoc"
+    client = Client(api_key=api_key, anonymizer=trace_anonymizer)
+    try:
+        with tracing_v2_enabled(project_name=project_name, client=client):
+            result = graph.invoke(initial, config=config)
+            metadata.update({
+                "llm_calls": f"{int(result.get('llm_calls') or 0)}/6",
+                "mcp_calls": f"{int(result.get('mcp_calls') or 0)}/3",
+                "status": result.get("status", "unknown"),
+            })
+            client.update_run(run_id, extra={"metadata": metadata})
+            return result
+    finally:
+        client.close()
 
 
 def run_agent(runtime, question: str, user_roles: list[str] | None = None,
@@ -268,6 +349,7 @@ def run_agent(runtime, question: str, user_roles: list[str] | None = None,
     from src.agents.state import AgentState
 
     t0 = _time.perf_counter()
+    started_at = _time.monotonic()
     # Validation d'entrée pour les appels hors interface (rt.ask, scripts, API) :
     # l'UI Streamlit applique déjà validate_question() en amont.
     from src.common.exceptions import SecurityError
@@ -280,12 +362,32 @@ def run_agent(runtime, question: str, user_roles: list[str] | None = None,
                 "steps": ["validation de la question rejetée"]}
     question_suspicious = checked.suspicious
 
+    from src.agents.nodes import analyze_question, choose_subagents
+
+    roles = [str(r).lower() for r in (user_roles or []) if str(r).strip()]
+    images = [bytes(img) for img in (user_images or []) if img][:1] or None
+    visual_text = (visual_query or "").strip() or None
+    preview = analyze_question(
+        {
+            "question": checked.text,
+            "visual_query": visual_text,
+            "user_images": images,
+        },
+        runtime,
+    )
+    planned_agents, planned_reason = choose_subagents(
+        checked.text, images, visual_text, roles, runtime.settings
+    )
+    if preview.get("needs_clarification"):
+        selected_agents, routing_reason = [], "précision utilisateur requise avant le routage"
+    else:
+        selected_agents, routing_reason = planned_agents, planned_reason
     graph = build_workflow(runtime)
     initial: AgentState = {
         "question": checked.text,
-        "visual_query": (visual_query or "").strip() or None,
-        "user_images": [bytes(img) for img in (user_images or []) if img][:1] or None,
-        "user_roles": [str(r).lower() for r in (user_roles or []) if str(r).strip()],
+        "visual_query": visual_text,
+        "user_images": images,
+        "user_roles": roles,
         "conversation_id": conversation_id or "default",
         "history": list(history or []),
         "actor": actor or "agent",
@@ -294,11 +396,15 @@ def run_agent(runtime, question: str, user_roles: list[str] | None = None,
         "tool_results": [],
         "llm_calls": 0,
         "mcp_calls": 0,
-        "started_at": _time.monotonic(),
+        "started_at": started_at,
         "timings_ms": {},
+        "selected_agents": selected_agents,
+        "routing_reason": routing_reason,
+        "maintenance_trace_redaction": "agent_maintenance" in planned_agents,
+        "agent_index": 0,
         "steps": ["question suspectée : motifs d'injection détectés (traitée comme donnée)"] if question_suspicious else [],
     }
-    state = graph.invoke(initial, config={"recursion_limit": 20})
+    state = _invoke_with_optional_langsmith_tracing(graph, initial)
     total_ms = round((_time.perf_counter() - t0) * 1000.0, 1)
     if isinstance(state, dict):
         out = dict(state)

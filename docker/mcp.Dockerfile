@@ -1,3 +1,5 @@
+# Image applicative MaintiDoc — serveur MCP (streamable-http).
+# Construction : docker compose build mcp
 FROM python:3.11-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -16,10 +18,8 @@ COPY config ./config
 COPY src ./src
 COPY scripts ./scripts
 COPY data ./data
-COPY streamlit_app.py ./
-COPY docker-entrypoint.sh ./
-RUN chmod +x docker-entrypoint.sh
+COPY gradio_app.py ./
 
-EXPOSE 8501
+EXPOSE 8000
 
-ENTRYPOINT ["./docker-entrypoint.sh"]
+ENTRYPOINT ["python", "src/mcp/server.py", "--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8000"]

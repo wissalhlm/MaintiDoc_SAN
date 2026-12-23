@@ -1,3 +1,19 @@
+# MaintiDoc SAN — déploiement Docker Compose (CPU-only).
+#
+# Services : qdrant, mcp, api, ui (Gradio), mlflow — toujours actifs ;
+#            telegram et ollama via profils optionnels.
+#
+# Démarrage :   docker compose up -d --build
+# Avec options : docker compose --profile telegram --profile ollama up -d
+# Arrêt :       docker compose down        (ajouter -v pour effacer les volumes)
+#
+# Ollama : par défaut l'API joint l'Ollama de l'hôte via
+# host.docker.internal:11434 (recommandé sous Windows). MAINTIDOC_OLLAMA_HOST
+# du .env est ignorée dans les conteneurs (elle vaut 127.0.0.1 côté hôte) :
+# utiliser MAINTIDOC_OLLAMA_HOST_CONTAINER pour surcharger (ex.
+# http://ollama:11434 avec le profil ollama). NE PAS faire tourner Ollama
+# hôte et conteneurisé à la fois : une seule instance du modèle (16 Go RAM).
+
 services:
   # ---------------------------------------------------------------- Qdrant --
   qdrant:
@@ -14,12 +30,14 @@ services:
       retries: 10
       start_period: 20s
     restart: unless-stopped
+    networks: [maintidoc]
 
   # ------------------------------------------------------------- MCP (HTTP) --
   mcp:
-    build: .
+    build:
+      context: .
+      dockerfile: docker/mcp.Dockerfile
     container_name: maintidoc-mcp
-    entrypoint: ["python", "src/mcp/server.py", "--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       MAINTIDOC_MCP_DB_PATH: /data/demo.db
       MAINTIDOC_APPROVAL_HMAC_SECRET: ${MAINTIDOC_APPROVAL_HMAC_SECRET:-dev-secret-change-me}
@@ -34,24 +52,35 @@ services:
       retries: 10
       start_period: 30s
     restart: unless-stopped
+    networks: [maintidoc]
 
   # ------------------------------------------------------------------ API ---
   api:
-    build: .
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
     container_name: maintidoc-api
-    entrypoint: ["uvicorn", "src.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file:
+      - path: .env
+        required: false
     environment:
       MAINTIDOC_QDRANT_URL: http://qdrant:6333
       MAINTIDOC_MCP_URL: http://mcp:8000/mcp
-      MAINTIDOC_OLLAMA_HOST: http://host.docker.internal:11434
-      MAINTIDOC_LLM_MODEL: qwen3-vl:4b-instruct
-      MAINTIDOC_VISION_LLM_MODEL: qwen3-vl:4b-instruct
+      MAINTIDOC_OLLAMA_HOST: ${MAINTIDOC_OLLAMA_HOST_CONTAINER:-http://host.docker.internal:11434}
+      MAINTIDOC_LLM_MODEL: ${MAINTIDOC_LLM_MODEL:-qwen3-vl:4b-instruct}
+      MAINTIDOC_VISION_LLM_MODEL: ${MAINTIDOC_VISION_LLM_MODEL:-qwen3-vl:4b-instruct}
       MAINTIDOC_APPROVAL_HMAC_SECRET: ${MAINTIDOC_APPROVAL_HMAC_SECRET:-dev-secret-change-me}
+      MAINTIDOC_API_TOKEN_SECRET: ${MAINTIDOC_API_TOKEN_SECRET:-}
+      MAINTIDOC_API_SERVICE_TOKEN: ${MAINTIDOC_API_SERVICE_TOKEN:-}
+      MAINTIDOC_API_TOKEN_TTL_SECONDS: ${MAINTIDOC_API_TOKEN_TTL_SECONDS:-28800}
       MAINTIDOC_MLFLOW_TRACKING_URI: http://mlflow:5000
-      MAINTIDOC_MLFLOW_EXPERIMENT: maintidoc-rag
+      MAINTIDOC_MLFLOW_EXPERIMENT: ${MAINTIDOC_MLFLOW_EXPERIMENT:-maintidoc-rag}
       MAINTIDOC_METRICS_PATH: /app/storage/metrics.jsonl
       MAINTIDOC_ADMIN_PASSWORD: ${MAINTIDOC_ADMIN_PASSWORD:-}
       MAINTIDOC_TECH_PASSWORD: ${MAINTIDOC_TECH_PASSWORD:-}
+      LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-maintidoc}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -73,77 +102,117 @@ services:
       retries: 10
       start_period: 60s
     restart: unless-stopped
+    networks: [maintidoc]
 
   # ------------------------------------------------------------ Interface ---
   ui:
-    build: .
+    build:
+      context: .
+      dockerfile: docker/ui.Dockerfile
     container_name: maintidoc-ui
+    env_file:
+      - path: .env
+        required: false
     environment:
+      MAINTIDOC_API_URL: http://api:8000
+      MAINTIDOC_API_PUBLIC_URL: ${MAINTIDOC_API_PUBLIC_URL:-http://localhost:8000}
+      MAINTIDOC_OLLAMA_HOST: ${MAINTIDOC_OLLAMA_HOST_CONTAINER:-http://host.docker.internal:11434}
+      MAINTIDOC_LLM_MODEL: ${MAINTIDOC_LLM_MODEL:-qwen3-vl:4b-instruct}
+      MAINTIDOC_VISION_LLM_MODEL: ${MAINTIDOC_VISION_LLM_MODEL:-qwen3-vl:4b-instruct}
       MAINTIDOC_QDRANT_URL: http://qdrant:6333
       MAINTIDOC_MCP_URL: http://mcp:8000/mcp
-      MAINTIDOC_API_URL: http://api:8000
-      MAINTIDOC_API_PUBLIC_URL: http://localhost:8000
-      MAINTIDOC_OLLAMA_HOST: http://host.docker.internal:11434
-      MAINTIDOC_LLM_MODEL: qwen3-vl:4b-instruct
-      MAINTIDOC_VISION_LLM_MODEL: qwen3-vl:4b-instruct
-      MAINTIDOC_APPROVAL_HMAC_SECRET: ${MAINTIDOC_APPROVAL_HMAC_SECRET:-dev-secret-change-me}
-      MAINTIDOC_MLFLOW_TRACKING_URI: http://mlflow:5000
-      MAINTIDOC_MLFLOW_EXPERIMENT: maintidoc-rag
-      MAINTIDOC_ADMIN_PASSWORD: ${MAINTIDOC_ADMIN_PASSWORD:-}
-      MAINTIDOC_TECH_PASSWORD: ${MAINTIDOC_TECH_PASSWORD:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./storage:/app/storage
       - hf-cache:/root/.cache/huggingface
     ports:
-      - "8501:8501"
+      - "7860:7860"
     depends_on:
       qdrant:
         condition: service_healthy
       mcp:
         condition: service_healthy
       api:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8501/_stcore/health',timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:7860/',timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 5
       start_period: 90s
     restart: unless-stopped
+    networks: [maintidoc]
 
   # ---------------------------------------------------------------- MLflow --
   mlflow:
-    build: .
+    build:
+      context: .
+      dockerfile: docker/mlflow.Dockerfile
     container_name: maintidoc-mlflow
-    entrypoint: ["python", "-m", "mlflow", "server", "--backend-store-uri", "sqlite:////mlruns/mlflow.db", "--artifacts-destination", "/mlruns/artifacts", "--host", "0.0.0.0", "--port", "5000"]
     environment:
       MLFLOW_ALLOW_FILE_STORE: "true"
     volumes:
       - mlruns:/mlruns
     ports:
       - "5000:5000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:5000/health',timeout=5)"]
+      interval: 20s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
     restart: unless-stopped
+    networks: [maintidoc]
 
   # ------------------------------------------------------- Telegram (option) --
   telegram:
-    build: .
+    build:
+      context: .
+      dockerfile: docker/telegram.Dockerfile
     container_name: maintidoc-telegram
     profiles: ["telegram"]
-    entrypoint: ["python", "-m", "src.telegram.bot"]
+    env_file:
+      - path: .env
+        required: false
     environment:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       MAINTIDOC_API_URL: http://api:8000
-      MAINTIDOC_TELEGRAM_USER_ID: ${MAINTIDOC_TELEGRAM_USER_ID:-telegram-user}
-      MAINTIDOC_TELEGRAM_ROLES: ${MAINTIDOC_TELEGRAM_ROLES:-technicien}
+      TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
+      MAINTIDOC_API_SERVICE_TOKEN: ${MAINTIDOC_API_SERVICE_TOKEN:-}
     depends_on:
       api:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
+    networks: [maintidoc]
+
+  # -------------------------------------------------------- Ollama (option) --
+  # Profil "ollama" : Ollama conteneurisé CPU-only. Préférer l'Ollama hôte
+  # sous Windows (host.docker.internal) — ne pas activer les deux.
+  ollama:
+    image: ollama/ollama:0.40.24
+    container_name: maintidoc-ollama
+    profiles: ["ollama"]
+    volumes:
+      - ollama-models:/root/.ollama
+    ports:
+      - "11434:11434"
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+    networks: [maintidoc]
+
+networks:
+  maintidoc:
+    driver: bridge
 
 volumes:
   qdrant-data:
   mcp-data:
   mlruns:
   hf-cache:
+  ollama-models:

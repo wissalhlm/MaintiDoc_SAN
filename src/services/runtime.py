@@ -237,7 +237,8 @@ class MaintiDocRuntime:
                     dup_id = o.get("order_id")
                     break
 
-        vehicle_ok = self._demo_db.get_vehicle(eq_id) is not None
+        # Véhicule connu : vérifié via le client MCP (accès métier unifié).
+        vehicle_ok = bool(self.mcp_client.get_equipment_history(eq_id).get("ok"))
         if not vehicle_ok:
             preview = {"status": "unknown_equipment", "ok": False,
                        "error": f"Véhicule inconnu : {eq_id}"}

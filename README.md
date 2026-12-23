@@ -158,35 +158,57 @@ L'application active s'ouvre sur `http://localhost:8501`. Le prototype historiqu
 ## 5. Déploiement Docker Compose (multi-services)
 
 ```bash
+# Première fois : créer .env depuis .env.example et renseigner les secrets
+# (MAINTIDOC_API_TOKEN_SECRET, MAINTIDOC_API_SERVICE_TOKEN,
+#  MAINTIDOC_ADMIN_PASSWORD, MAINTIDOC_TECH_PASSWORD — voir section variables).
+
 docker compose build
-docker compose up -d            # qdrant + mcp + api + ui + mlflow
-docker compose --profile telegram up -d telegram   # optionnel (nécessite TELEGRAM_BOT_TOKEN)
+docker compose up -d            # qdrant + mcp + api + ui (Gradio) + mlflow
+docker compose --profile telegram up -d telegram   # optionnel (bot Telegram)
+docker compose --profile ollama up -d              # optionnel (Ollama conteneurisé)
+
+# Démarrage / arrêt
+docker compose up -d            # démarrer (idempotent, recrée si config changée)
+docker compose down             # arrêter et supprimer les conteneurs (volumes conservés)
+docker compose down -v          # arrêter ET effacer les volumes (données perdues)
+docker compose restart          # redémarrer tous les services
 ```
 
-| Service | Rôle | Port |
-|---|---|---|
-| `ui` | Interface Streamlit (question + photo, citations cliquables, approbation d'ordre) | 8501 |
-| `api` | API FastAPI `/v1/ask`, `/v1/approve`, `/v1/metrics` | 8000 |
-| `qdrant` | Serveur vectoriel (collections `maintidoc_text`/`maintidoc_images`) | 6333 |
-| `mcp` | Serveur MCP streamable-http (`/mcp`, `/healthz`) — 3 outils, RBAC par en-têtes | 8001 |
-| `mlflow` | Suivi d'expériences (`maintidoc-rag`) | 5000 |
-| `telegram` | Client Telegram (profil optionnel) | — |
+| Service | Rôle | Port | Profil |
+|---|---|---|---|
+| `ui` | Interface **Gradio** (login, assistant question+photo, citations, approbation admin, onglet monitoring) | 7860 | toujours |
+| `api` | API FastAPI `/v1/auth/login`, `/v1/ask`, `/v1/approve`, `/v1/monitoring/summary` | 8000 | toujours |
+| `qdrant` | Serveur vectoriel (collections `maintidoc_text`/`maintidoc_images`, volume `qdrant-data`) | 6333 | toujours |
+| `mcp` | Serveur MCP streamable-http (`/mcp`, `/healthz`) — 3 outils `get_equipment_history`/`get_open_tickets`/`create_ticket`, RBAC par en-têtes, SQLite (volume `mcp-data`) | 8001 | toujours |
+| `mlflow` | Suivi d'expériences (`maintidoc-rag`, volume `mlruns`) | 5000 | toujours |
+| `telegram` | Bot Telegram multimodal (whitelist `TELEGRAM_ALLOWED_USERS`) | — | `telegram` |
+| `ollama` | Ollama CPU-only (volume `ollama-models`) | 11434 | `ollama` |
 
-- **Première migration** : au démarrage de `api`, si le serveur Qdrant est vide et qu'un index local `storage/qdrant/` existe, les collections sont migrées automatiquement (sinon : `python scripts/migrate_qdrant_to_server.py --url http://localhost:6333`).
-- **Healthchecks** : chaque service expose `/health` ou `/healthz` ; `docker compose ps` doit afficher `healthy`.
-- **Monitoring** : `GET /v1/metrics` (latences médiane/p95, statuts, refus d'accès, erreurs — journal `storage/metrics.jsonl`) et page **Dashboard** de l'UI ; runs MLflow pour l'évaluation.
-- **Secrets** : `MAINTIDOC_APPROVAL_HMAC_SECRET`, `MAINTIDOC_ADMIN_PASSWORD`, `MAINTIDOC_TECH_PASSWORD`, `TELEGRAM_BOT_TOKEN` via `.env` (jamais dans le code).
+- **Ollama** : par défaut les conteneurs joignent l'Ollama de l'hôte via `host.docker.internal:11434` (recommandé sous Windows — Ollama hôte doit écouter sur `0.0.0.0` ou accepter les connexions Docker). La variable `MAINTIDOC_OLLAMA_HOST` du `.env` (souvent `127.0.0.1`) n'est **pas** utilisée dans les conteneurs : utiliser `MAINTIDOC_OLLAMA_HOST_CONTAINER` (défaut `http://host.docker.internal:11434`, ou `http://ollama:11434` avec le profil `ollama`). **Ne jamais activer les deux** : une seule instance du modèle à la fois (16 Go RAM).
+- **Configuration** : les services `api`/`ui`/`telegram` chargent `.env` (`env_file`) ; les URL internes (`MAINTIDOC_QDRANT_URL`, `MAINTIDOC_MCP_URL`, `MAINTIDOC_API_URL` côté ui/telegram) sont fixées par le compose et ne doivent pas être surchargées.
+- **Persistance** : volumes nommés `qdrant-data` (index vectoriel), `mcp-data` (base SQLite démo), `mlruns` (MLflow), `hf-cache` (modèles d'embedding HF), `ollama-models`. `./storage` est monté sur `/app/storage` (comptes, tickets, métriques, audit) — les données survivent à `docker compose down`/`up` et `restart`.
+- **Santé** : `docker compose ps` doit afficher `healthy` partout ; `GET http://localhost:8000/health` → `{"status":"ok"}` ; MCP → `http://localhost:8001/healthz`.
+- **Monitoring** : `GET /v1/monitoring/summary` (admin, `settings:manage`) — santé API/MCP/Ollama/Qdrant/Telegram, stats agents, appels MCP, tickets, logs d'audit ; onglet **Monitoring** de l'UI Gradio.
+- **Secrets** : `MAINTIDOC_API_TOKEN_SECRET`, `MAINTIDOC_API_SERVICE_TOKEN`, `MAINTIDOC_APPROVAL_HMAC_SECRET`, `MAINTIDOC_ADMIN_PASSWORD`, `MAINTIDOC_TECH_PASSWORD`, `TELEGRAM_BOT_TOKEN` via `.env` (jamais dans le code). Les comptes `admin`/`technician` sont provisionnés au premier démarrage de `api` (mot de passe généré aléatoirement et écrit dans `storage/bootstrap_credentials.txt` si non fourni par env).
+
+### Indexation CLI dans Docker
+
+```bash
+docker compose exec api python scripts/index_documents.py --list          # documents indexés
+docker compose exec api python scripts/index_documents.py data/documents/automobile/xxx.pdf
+docker compose exec api python scripts/index_documents.py --delete AUTO-XXX-001
+```
 
 ### Client Telegram
 
 ```bash
 export TELEGRAM_BOT_TOKEN=...   # via @BotFather
-export MAINTIDOC_API_URL=http://localhost:8000
+export TELEGRAM_ALLOWED_USERS=123456789:alice   # id Telegram @ username MaintiDoc
 docker compose --profile telegram up -d telegram
 # ou hors Docker : python -m src.telegram.bot
 ```
 
-Le bot relaie messages **et photos** vers `/v1/ask` ; si la réponse propose un ordre de réparation, un bouton **« Approuver et créer »** déclenche `/v1/approve` (jeton HMAC émis côté API, RBAC côté serveur MCP).
+Le bot relaie messages **et photos** vers `/v1/ask` ; si la réponse propose un ordre de réparation, des boutons **« Approuver » / « Refuser »** déclenchent `/v1/approve` (identité du demandeur revérifiée au clic, rôle résolu côté API, anti double-validation). Sans `TELEGRAM_ALLOWED_USERS`, tout message est refusé.
 
 ---
 

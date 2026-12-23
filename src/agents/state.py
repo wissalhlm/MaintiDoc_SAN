@@ -27,6 +27,11 @@ class AgentState(TypedDict, total=False):
     actor: Optional[str]
     planned_tools: list[dict[str, Any]]
     tool_results: list[dict[str, Any]]
+    selected_agents: list[str]
+    routing_reason: str
+    maintenance_trace_redaction: bool
+    agent_index: int
+    vision_mode: bool
     llm_calls: int
     mcp_calls: int
     injection_suspected: bool

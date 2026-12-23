@@ -169,6 +169,32 @@ def authenticate(username: str, password: str, settings: Settings | None = None)
     return AuthenticatedUser(username=key, role=role, display_name=record.get("display_name") or key)
 
 
+def get_user_by_username(username: str, settings: Settings | None = None) -> AuthenticatedUser | None:
+    """Recharge l'utilisateur depuis auth_users.json (rôle toujours à jour).
+
+    Utilisé par l'API à chaque requête : le jeton ne transporte que le
+    username, le rôle est relu à chaque appel pour refléter les révocations
+    et changements de rôle sans attendre l'expiration du jeton.
+    """
+    settings = settings or get_settings()
+    key = (username or "").strip()
+    if not key:
+        return None
+    try:
+        record = _load_users(settings).get(key)
+    except SecurityError:
+        return None
+    if not isinstance(record, dict):
+        return None
+    try:
+        role = UserRole(record.get("role"))
+    except Exception:
+        return None
+    if role == UserRole.READER:
+        return None
+    return AuthenticatedUser(username=key, role=role, display_name=record.get("display_name") or key)
+
+
 # ---------- sessions ----------
 def _session_ttl_seconds(settings: Settings) -> float:
     return max(0.0, float(settings.session_ttl_minutes)) * 60.0

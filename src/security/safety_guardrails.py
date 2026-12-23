@@ -75,11 +75,14 @@ def _strip_confidence(text: str) -> tuple[str, bool]:
 
 def enforce_answer_safety(answer: GeneratedAnswer,
                           candidates: Iterable[Any] | None = None) -> GeneratedAnswer:
-    """Applique les garde-fous code sur une réponse générée (en place)."""
-    if answer is None or enum_value(answer.status) in {
-        AnswerStatus.NEEDS_CLARIFICATION.value,
-        AnswerStatus.INSUFFICIENT_EVIDENCE.value,
-    }:
+    """Applique les garde-fous code sur une réponse générée (en place).
+
+    S'applique aussi aux réponses dégradées (insufficient_evidence) : une
+    réponse privée de preuves valides peut encore contenir des formulations
+    dangereuses ou des chiffres inventés. Seules les clarifications (question
+    posée à l'utilisateur, pas un conseil) sont exemptées.
+    """
+    if answer is None or enum_value(answer.status) == AnswerStatus.NEEDS_CLARIFICATION.value:
         return answer
 
     text = answer.answer or ""

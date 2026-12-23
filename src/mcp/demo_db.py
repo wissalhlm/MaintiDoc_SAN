@@ -218,11 +218,14 @@ class DemoDB:
 
     # ------------------------------------------------------------ écriture
     def create_order(self, vehicle_id: str, title: str, description: str,
-                     idempotency_key: str, approved_by: str = "") -> dict:
+                     idempotency_key: str, approved_by: str = "",
+                     priority: str = "medium") -> dict:
         """Crée un ordre de réparation ; dédoublonne par clé d'idempotence."""
         existing = self.find_order_by_idempotency(idempotency_key)
         if existing:
             return {**existing, "deduplicated": True}
+        if priority not in {"low", "medium", "high", "critical"}:
+            priority = "medium"
         with self._connect() as conn:
             row = conn.execute("SELECT COUNT(*) AS n FROM repair_orders").fetchone()
             seq = int(row["n"]) + 1001
@@ -231,7 +234,7 @@ class DemoDB:
             conn.execute(
                 "INSERT INTO repair_orders (order_id, vehicle_id, title, description, status, priority,"
                 " created_at, approved_by, idempotency_key, fictive) VALUES (?,?,?,?,?,?,?,?,?,1)",
-                (order_id, vehicle_id, title, description, "open", "medium", now, approved_by or None, idempotency_key),
+                (order_id, vehicle_id, title, description, "open", priority, now, approved_by or None, idempotency_key),
             )
         created = self.get_order(order_id)
         return {**created, "deduplicated": False}

@@ -137,6 +137,9 @@ class Settings:
     session_ttl_minutes: int = field(default_factory=lambda: _env_int("MAINTIDOC_SESSION_TTL_MINUTES", 480))
     default_document_access_roles: list[str] = field(default_factory=lambda: ["admin", "technician"])
     approval_hmac_secret: str = field(default_factory=lambda: _env("MAINTIDOC_APPROVAL_HMAC_SECRET", ""))
+    api_token_secret: str = field(default_factory=lambda: _env("MAINTIDOC_API_TOKEN_SECRET", ""))
+    api_service_token: str = field(default_factory=lambda: _env("MAINTIDOC_API_SERVICE_TOKEN", ""))
+    api_token_ttl_seconds: int = field(default_factory=lambda: _env_int("MAINTIDOC_API_TOKEN_TTL_SECONDS", 28800))
 
     # MCP agentique
     mcp_max_tool_calls: int = field(default_factory=lambda: _env_int("MAINTIDOC_MCP_MAX_TOOL_CALLS", 3))

@@ -43,12 +43,19 @@ def test_workflow_needs_clarification(tmp_settings):
 
 
 def test_workflow_answered_with_valid_citation(tmp_settings):
-    cand = _candidate()
-    answer = GeneratedAnswer(status=AnswerStatus.ANSWERED, answer="AL-02 signifie disque en pré-alerte.",
+    cand = SearchCandidate(
+        evidence_id="p05-text-lambda",
+        document_id="DOC-lambda",
+        page=5,
+        type=ElementType.TEXT,
+        content="La sonde lambda mesure l'oxygène des gaz d'échappement.",
+    )
+    answer = GeneratedAnswer(status=AnswerStatus.ANSWERED,
+                             answer="La sonde lambda mesure l'oxygène des gaz d'échappement.",
                              citations=[Citation(ref=cand.ref, document_id=cand.document_id, page=cand.page,
-                                                 element_id=cand.evidence_id, type="table")])
+                                                 element_id=cand.evidence_id, type="text")])
     runtime = FakeRuntime(tmp_settings, [cand], answer)
-    out = run_agent(runtime, "Que signifie AL-02 ?")
+    out = run_agent(runtime, "Que mesure la sonde lambda ?")
     assert out["status"] == "answered"
     assert out["answer"].citations[0].ref == cand.ref
     assert any("vérification" in step for step in out["steps"])

@@ -60,10 +60,46 @@ class ApprovalManager:
         return updated
 
     def approve(self, ticket_id: str, actor: str, actor_role: str) -> dict[str, Any]:
+        """Approbation humaine -> création RÉELLE de l'ordre via le serveur MCP.
+
+        Le client MCP émet le jeton HMAC lié à l'approbateur et au contenu
+        exact ; le serveur revérifie RBAC, jeton et idempotence. La clé
+        d'idempotence du brouillon est réutilisée -> pas de doublon même en
+        cas de double appel. Une fois approuvé, le statut n'est plus
+        pending_approval : toute seconde approbation est refusée.
+        """
         self._require_admin(actor_role)
-        self._require_pending(ticket_id)
-        updated = self.store.update_ticket(ticket_id, status="created_simulated", approved_by=actor)
-        self.audit.log("ticket_approved", actor=actor, ticket_id=ticket_id)
+        ticket = self._require_pending(ticket_id)
+
+        from src.mcp.client import MaintiDocMCPClient
+        db_path = Path(self.settings.mcp_data_dir) / "maintidoc_demo.db"
+        client = MaintiDocMCPClient(
+            user_id=actor,
+            roles=[actor_role],
+            db_path=db_path,
+            secret=getattr(self.settings, "approval_hmac_secret", "") or None,
+        )
+        idem = ticket.get("idempotency_key") or f"draft-{ticket_id}"
+        res = client.create_ticket_approved(
+            equipment_id=ticket.get("equipment_id") or "",
+            title=ticket.get("title") or "",
+            description=ticket.get("description") or "",
+            idempotency_key=idem,
+            priority=ticket.get("priority") or "medium",
+        )
+        if not res.get("ok"):
+            self.audit.log("ticket_approve_mcp_failed", actor=actor, ticket_id=ticket_id,
+                           error=str(res.get("error"))[:200])
+            raise SecurityError(
+                f"Approbation impossible : création MCP refusée ({res.get('error', 'erreur inconnue')}).")
+        order = res.get("order") or res.get("ticket") or {}
+
+        updated = self.store.update_ticket(
+            ticket_id, status="created_simulated", approved_by=actor,
+            mcp_order_id=order.get("order_id"),
+            mcp_deduplicated=bool(res.get("deduplicated")))
+        self.audit.log("ticket_approved", actor=actor, ticket_id=ticket_id,
+                       mcp_order_id=order.get("order_id"))
         return updated
 
     def reject(self, ticket_id: str, actor: str, actor_role: str, reason: str | None = None) -> dict[str, Any]:

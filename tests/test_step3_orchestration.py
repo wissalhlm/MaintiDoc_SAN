@@ -137,7 +137,8 @@ def test_model_call_limit_blocks_generation(tmp_path):
     }
     out = generate_answer(state, runtime)
     assert gen.calls == 0  # aucun appel modèle au-delà de la limite
-    assert out["status"] == "error"
+    assert out["status"] == "insufficient_evidence"
+    assert "Limite" in out["answer"].answer and "repli" in out["answer"].answer
     assert out["answer"].proposed_action == "retry_or_clarify"
 
     # Sous la limite : l'appel est comptabilisé

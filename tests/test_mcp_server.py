@@ -1,8 +1,8 @@
 """Tests Étape 4 — Serveur MCP stdio réel (src/mcp/server.py + client.py).
 
 Critères vérifiés :
-- exactement 3 outils exposés (get_vehicle_history, get_open_repair_orders,
-  create_repair_order), aucun autre ;
+- exactement 3 outils exposés (get_equipment_history, get_open_tickets,
+  create_ticket — noms canoniques ; alias legacy acceptés côté client), aucun autre ;
 - base SQLite fictive : 10 véhicules, ~40 interventions, ordres ouverts ;
 - l'agent/client passe par le serveur stdio (pas d'accès direct au store) ;
 - approval_token HMAC lié à l'utilisateur ET au contenu exact :
@@ -202,7 +202,7 @@ def test_audit_has_no_raw_content(mcp_env):
     assert "Description confidentielle" not in content
     assert "content_sha256" in content
     entries = [json.loads(l) for l in content.strip().splitlines()]
-    assert any(e["tool"] == "create_repair_order" and e["status"] == "created" for e in entries)
+    assert any(e["tool"] == "create_ticket" and e["status"] == "created" for e in entries)
 
 
 def test_content_hash_is_stable():

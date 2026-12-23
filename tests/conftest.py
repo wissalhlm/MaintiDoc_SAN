@@ -10,6 +10,13 @@ from config.settings import Settings
 os.environ.setdefault("MAINTIDOC_APPROVAL_HMAC_SECRET", "test-hmac-secret-dev-only")
 
 
+@pytest.fixture(autouse=True)
+def disable_langsmith_tracing(monkeypatch):
+    """LangSmith désactivé par défaut dans toute la suite de tests."""
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
+    monkeypatch.delenv("LANGSMITH_API_KEY", raising=False)
+
+
 @pytest.fixture
 def tmp_settings(tmp_path: Path) -> Settings:
     return Settings(

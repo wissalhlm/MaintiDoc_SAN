@@ -4,7 +4,7 @@ Supporte deux API :
 - l'API historique (path/url + upsert_text/upsert_visual/search_text/search_visual)
   utilisée par app.py / services.runtime ;
 - l'API active (Settings + upsert_elements/search/delete_document ACL) utilisée
-  par src/retrieval, src/vectorstore.indexer et streamlit_app.py.
+  par src/retrieval, src/vectorstore.indexer et gradio_app.py.
 """
 from __future__ import annotations
 

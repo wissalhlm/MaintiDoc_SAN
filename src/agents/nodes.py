@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 AMBIGUOUS_PATTERNS = [
     r"^(ça|cela|ceci|ça va|ok|bonjour|salut)\b",
+    r"^(?:probl[eè]me|panne|souci)\s*[.!?]*$",
     r"\b(truc|machin|bidule)\b",
     # Formulations vagues seulement : « j'ai une panne » ≠ « causes de panne ».
     r"^(?:j'ai|on a|il y a|j'ai eu)\s+(?:un|une|des|le|la)?\s*(?:problème|souci|panne)\b",
@@ -91,6 +92,80 @@ _DOC_MIXED_RE = re.compile(
     r"faisceau|frein|radiateur|calculateur)\b",
     re.IGNORECASE,
 )
+_VISION_REQUEST_RE = re.compile(
+    r"\b(image|photo|photographie|sch[ée]ma|figure|ocr|vision|"
+    r"analyse(?:r)?\s+l['’]?image|d[ée]cris|que voit[- ]on)\b",
+    re.IGNORECASE,
+)
+
+MAX_LLM_CALLS = 6
+MAX_MCP_CALLS = 3
+
+
+def choose_subagents(question: str, user_images: list[bytes] | None,
+                     visual_query: str | None, roles: list[str] | None,
+                     settings: Settings) -> tuple[list[str], str]:
+    """Choose relevant workers deterministically, without spending model or MCP calls."""
+    question = (question or "").strip()
+    visual_text = (visual_query or "").strip()
+    planned_tools = agent_tools.plan_tools(question, roles, settings)
+    maintenance = bool(planned_tools)
+    vision = bool(user_images) or bool(visual_text) or bool(_VISION_REQUEST_RE.search(question))
+    documentation = bool(_DOC_MIXED_RE.search(question)) or (
+        vision and bool(_DOC_MIXED_RE.search(visual_text))
+    ) or (not maintenance and not vision)
+
+    selected = []
+    reasons = []
+    if maintenance:
+        selected.append("agent_maintenance")
+        reasons.append("requête opérationnelle reconnue par le planificateur MCP")
+    if documentation:
+        selected.append("agent_documentaire")
+        reasons.append("question documentaire ou demande mixte avec recherche de preuves")
+    if vision:
+        selected.append("agent_vision")
+        reasons.append(
+            "image fournie" if user_images else "demande visuelle; preuves OCR/texte en repli"
+        )
+    if not selected:
+        selected.append("agent_documentaire")
+        reasons.append("routage documentaire par défaut")
+
+    return selected, "; ".join(reasons)
+
+
+def orchestrate_agents(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
+    """Validate the request and expose the orchestrator's selected workers to the trace."""
+    analyzed = analyze_question(state, runtime)
+    if analyzed.get("needs_clarification"):
+        return {
+            **analyzed,
+            "selected_agents": [],
+            "routing_reason": "précision utilisateur requise avant le routage",
+            "agent_index": 0,
+        }
+    selected, reason = choose_subagents(
+        analyzed.get("question") or state.get("question") or "",
+        state.get("user_images"),
+        analyzed.get("visual_query") or state.get("visual_query"),
+        state.get("user_roles"),
+        runtime.settings,
+    )
+    steps = list(analyzed.get("steps") or [])
+    steps.append(
+        "orchestrateur : agents sélectionnés — "
+        + ", ".join(selected)
+        + f" ({reason})"
+    )
+    return {
+        **analyzed,
+        "selected_agents": selected,
+        "routing_reason": reason,
+        "agent_index": 0,
+        "status": "running",
+        "steps": steps,
+    }
 
 
 def _timings(state: AgentState, key: str, elapsed_ms: float) -> dict[str, float]:
@@ -101,6 +176,11 @@ def _timings(state: AgentState, key: str, elapsed_ms: float) -> dict[str, float]
 
 def _is_pure_operational_query(state: AgentState, tool_results: list[dict[str, Any]]) -> bool:
     if not agent_tools.has_successful_tools(tool_results):
+        return False
+    selected_agents = state.get("selected_agents") or []
+    if selected_agents and (
+        selected_agents != ["agent_maintenance"]
+    ):
         return False
     # Si la requête porte sur un ticket de préparation, répondre directement sans LLM.
     if any(r.get("tool") == "prepare_repair_order" and r.get("ok") for r in tool_results):
@@ -246,9 +326,26 @@ def execute_mcp_tools(state: AgentState, runtime: AgentRuntime) -> dict[str, Any
     planned = list(state.get("planned_tools") or [])
     # Compteur MCP : borne dure à mcp_max_tool_calls (déjà côté planification,
     # revérifié ici pour les états reconstruits).
-    max_calls = max(1, int(getattr(runtime.settings, "mcp_max_tool_calls", 3)))
+    max_calls = min(
+        MAX_MCP_CALLS,
+        max(0, int(getattr(runtime.settings, "mcp_max_tool_calls", MAX_MCP_CALLS))),
+    )
     already = int(state.get("mcp_calls") or 0)
     planned = planned[: max(0, max_calls - already)]
+    if state.get("planned_tools") and not planned:
+        message = f"Limite MCP atteinte ({MAX_MCP_CALLS} appels maximum); aucune action supplémentaire n'a été exécutée."
+        return {
+            "mcp_calls": already,
+            "tool_results": list(state.get("tool_results") or []),
+            "status": "insufficient_evidence",
+            "answer": GeneratedAnswer(
+                status=AnswerStatus.INSUFFICIENT_EVIDENCE,
+                answer=message,
+                uncertainties=[message],
+                proposed_action="retry_or_clarify",
+            ),
+            "steps": _step(state, message),
+        }
     results = agent_tools.execute_tools(
         planned,
         runtime.settings,
@@ -446,19 +543,24 @@ def select_evidence(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
 def generate_answer(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
     if _global_timeout_exceeded(state, runtime):
         return _timeout_answer(state, "génération")
-    # Compteur d'appels modèle : borne dure à agent_max_llm_calls (défaut 6).
-    max_llm = max(1, int(getattr(runtime.settings, "agent_max_llm_calls", 6)))
+    max_llm = min(
+        MAX_LLM_CALLS,
+        max(0, int(getattr(runtime.settings, "agent_max_llm_calls", MAX_LLM_CALLS))),
+    )
     llm_calls = int(state.get("llm_calls") or 0)
     if llm_calls >= max_llm:
-        steps = _step(state, f"génération ignorée : limite de {max_llm} appels modèle atteinte")
+        message = (
+            f"Limite de {MAX_LLM_CALLS} appels modèle atteinte; "
+            "réponse de repli : aucune réponse supplémentaire n'a été générée."
+        )
+        steps = _step(state, message)
         return {
-            "status": "error",
-            "error": "Limite d'appels modèle atteinte",
+            "status": "insufficient_evidence",
             "llm_calls": llm_calls,
             "answer": GeneratedAnswer(
-                status=AnswerStatus.ERROR,
-                answer="La limite d'appels au modèle a été atteinte ; réponse non générée.",
-                uncertainties=[f"Maximum {max_llm} appels modèle par question atteint."],
+                status=AnswerStatus.INSUFFICIENT_EVIDENCE,
+                answer=message,
+                uncertainties=[message],
                 proposed_action="retry_or_clarify",
             ),
             "steps": steps,
@@ -472,28 +574,56 @@ def generate_answer(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
             state.get("tool_results"),
             max_chars=runtime.settings.max_operational_context_chars,
         )
-    if not selected and not operational_context:
+    user_images = state.get("user_images")
+    if not selected and not operational_context and not user_images:
         return {"status": "insufficient_evidence", "steps": _step(state, "génération ignorée : aucune preuve")}
+    attempted_calls = llm_calls + 1
     try:
-        prefer_vision = bool((state.get("visual_query") or "").strip())
-        answer = runtime.generator.generate(
-            question,
-            selected,
-            operational_context=operational_context or None,
-            prefer_vision=prefer_vision,
-            user_images=state.get("user_images"),
-        )
+        prefer_vision = bool(state.get("vision_mode")) or bool((state.get("visual_query") or "").strip())
+        try:
+            from langsmith import traceable
+
+            @traceable(
+                name="response_generator.generate",
+                run_type="llm",
+                tags=[f"agent:{'vision' if prefer_vision else 'documentaire'}"],
+            )
+            def traced_generate(question, candidates, context, vision, images):
+                return runtime.generator.generate(
+                    question,
+                    candidates,
+                    operational_context=context,
+                    prefer_vision=vision,
+                    user_images=images,
+                )
+
+            answer = traced_generate(
+                question,
+                selected,
+                context=operational_context or None,
+                vision=prefer_vision,
+                images=user_images,
+            )
+        except ImportError:
+            answer = runtime.generator.generate(
+                question,
+                selected,
+                operational_context=operational_context or None,
+                prefer_vision=prefer_vision,
+                user_images=user_images,
+            )
     except Exception as exc:
         elapsed = (time.perf_counter() - t0) * 1000.0
         logger.warning("Erreur de génération : %s", exc)
         return {"status": "error", "error": str(exc),
                 "answer": GeneratedAnswer(status=AnswerStatus.ERROR, answer="Erreur de génération.",
                                           uncertainties=[str(exc)]),
+                "llm_calls": attempted_calls,
                 "timings_ms": _timings(state, "generation_ms", elapsed),
                 "steps": _step(state, f"génération échouée : {exc}")}
     elapsed = (time.perf_counter() - t0) * 1000.0
     steps = _step(state, f"génération terminée : {enum_value(answer.status)} ({elapsed:.0f} ms)")
-    return {"answer": answer, "status": enum_value(answer.status), "llm_calls": llm_calls + 1,
+    return {"answer": answer, "status": enum_value(answer.status), "llm_calls": attempted_calls,
             "timings_ms": _timings(state, "generation_ms", elapsed), "steps": steps}
 
 
@@ -536,6 +666,8 @@ def verify_answer(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
     if answer.status == AnswerStatus.ANSWERED and not valid_citations:
         if tool_context:
             answer.uncertainties.append("Réponse fondée sur des données opérationnelles simulées (MCP) ; aucune citation documentaire.")
+        elif state.get("user_images"):
+            answer.uncertainties.append("Réponse fondée sur l'image fournie ; aucune citation documentaire n'a été associée.")
         else:
             answer.status = AnswerStatus.INSUFFICIENT_EVIDENCE
             answer.uncertainties.append("La réponse affirmative n'a pas pu être reliée à une preuve valide.")
@@ -555,3 +687,120 @@ def verify_answer(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
             answer.proposed_action = "create_repair_order"
     steps.append(f"vérification : {status}, {len(valid_citations)} citation(s) valide(s)")
     return {"answer": answer, "status": status, "steps": steps}
+
+
+def _insufficient_agent_answer(message: str) -> dict[str, Any]:
+    return {
+        "status": "insufficient_evidence",
+        "answer": GeneratedAnswer(
+            status=AnswerStatus.INSUFFICIENT_EVIDENCE,
+            answer=message,
+            uncertainties=[message],
+        ),
+    }
+
+
+def agent_maintenance(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
+    """Run only the existing RBAC-protected MCP planner and read/draft tools."""
+    if _global_timeout_exceeded(state, runtime):
+        return _timeout_answer(state, "agent maintenance")
+
+    working = dict(state)
+    working.update(plan_mcp_tools(working, runtime))
+    planned = list(working.get("planned_tools") or [])
+    if not planned:
+        message = "Aucun outil MCP autorisé ou pertinent; aucune action de maintenance n'a été exécutée."
+        return {
+            **_insufficient_agent_answer(message),
+            "steps": _step(state, message),
+        }
+
+    result = execute_mcp_tools(working, runtime)
+    working.update(result)
+    successful = agent_tools.has_successful_tools(working.get("tool_results"))
+    has_later_agent = int(state.get("agent_index", 0)) + 1 < len(
+        state.get("selected_agents") or []
+    )
+    if not successful or (
+        working.get("injection_suspected") and not has_later_agent
+    ):
+        message = (
+            "Les données MCP sont indisponibles ou suspectes; aucune action n'a été effectuée."
+            if working.get("injection_suspected")
+            else "La demande de maintenance n'a pas pu être traitée par les outils MCP."
+        )
+        working.update(_insufficient_agent_answer(message))
+        working["steps"] = _step(working, message)
+    return working
+
+
+def agent_documentaire(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
+    """Retrieve and select citable automotive evidence, then answer if vision is not next."""
+    if _global_timeout_exceeded(state, runtime):
+        return _timeout_answer(state, "agent documentaire")
+
+    working = dict(state)
+    working.update(retrieve_evidence(working, runtime))
+    for _ in range(2):
+        if working.get("status") != "needs_rewrite":
+            break
+        working.update(rewrite_query(working, runtime))
+        working.update(retrieve_evidence(working, runtime))
+
+    if working.get("status") != "retrieved":
+        if "agent_vision" in (state.get("selected_agents") or []):
+            if working.get("status") == "error":
+                working["status"] = "running"
+                working["error"] = None
+            return working
+        if working.get("answer") is None:
+            return {
+                **working,
+                **_insufficient_agent_answer(
+                    "Aucune preuve documentaire exploitable n'a été trouvée."
+                ),
+            }
+        return working
+
+    working.update(select_evidence(working, runtime))
+    if "agent_vision" in (state.get("selected_agents") or []):
+        return working
+    working.update(generate_answer(working, runtime))
+    return working
+
+
+def agent_vision(state: AgentState, runtime: AgentRuntime) -> dict[str, Any]:
+    """Use the existing image-capable response pipeline, falling back to retrieved OCR text."""
+    if _global_timeout_exceeded(state, runtime):
+        return _timeout_answer(state, "agent vision")
+
+    working = dict(state)
+    if not working.get("selected"):
+        working.update(retrieve_evidence(working, runtime))
+        if working.get("status") == "needs_rewrite":
+            working.update(rewrite_query(working, runtime))
+            working.update(retrieve_evidence(working, runtime))
+        if working.get("status") == "retrieved":
+            working.update(select_evidence(working, runtime))
+
+    if not working.get("user_images"):
+        working["selected"] = [
+            candidate
+            for candidate in working.get("selected") or []
+            if enum_value(candidate.type) != "image"
+        ]
+        working["images"] = []
+        working["steps"] = _step(
+            working,
+            "aucune image fournie : utilisation des preuves OCR/texte disponibles",
+        )
+    working["vision_mode"] = True
+    generated = generate_answer(working, runtime)
+    working.update(generated)
+    if working.get("answer") is None:
+        message = (
+            "Aucune image ni preuve OCR/texte exploitable n'est disponible pour l'analyse visuelle."
+        )
+        working.update(_insufficient_agent_answer(message))
+        working["error"] = None
+    return working

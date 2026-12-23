@@ -1,9 +1,13 @@
 """Serveur MCP automobile (protocole MCP via stdio, SDK mcp 2.x).
 
-Expose EXACTEMENT trois outils :
-- get_vehicle_history(vehicle_id)              [LECTURE]
-- get_open_repair_orders(vehicle_id)           [LECTURE]
-- create_repair_order(vehicle_id, title, description, approval_token, idempotency_key) [ÉCRITURE]
+Expose EXACTEMENT trois outils (noms de la spec) :
+- get_equipment_history(equipment_id)              [LECTURE]
+- get_open_tickets(equipment_id="")                [LECTURE]
+- create_ticket(equipment_id, title, description, approval_token, idempotency_key, priority) [ÉCRITURE]
+
+Compat : les anciennes appellations (get_vehicle_history, get_open_repair_orders,
+create_repair_order, vehicle_id) sont traduites côté client — le serveur
+n'expose que les noms canoniques.
 
 Garde-fous côté serveur :
 - RBAC à chaque appel (rôle lu depuis MAINTIDOC_MCP_USER_ROLES, injecté par le client).
@@ -39,6 +43,7 @@ WRITE_ROLES = {"admin", "technician", "technicien", "chef_atelier"}
 VEHICLE_PATTERN = re.compile(r"^VEH[-_ ]?\d{3,4}$", re.IGNORECASE)
 TITLE_MIN, TITLE_MAX = 3, 200
 DESC_MIN, DESC_MAX = 10, 4000
+PRIORITIES = {"low", "medium", "high", "critical"}
 
 mcp = MCPServer("maintidoc-automobile")
 
@@ -123,24 +128,32 @@ def _vehicle_or_error(vehicle_id: str, tool: str, mode: str) -> tuple[dict | Non
 
 
 @mcp.tool()
-def get_vehicle_history(vehicle_id: str) -> str:
+def get_equipment_history(equipment_id: str) -> str:
     """[LECTURE] Historique des interventions d'un véhicule (base fictive)."""
-    vid = _normalize_vehicle_id(vehicle_id)
-    denied = _check_read("get_vehicle_history", vid)
+    vid = _normalize_vehicle_id(equipment_id)
+    denied = _check_read("get_equipment_history", vid)
     if denied:
         return denied
     if not vid or not VEHICLE_PATTERN.match(vid):
-        _audit("get_vehicle_history", "READ", "invalid_vehicle_id", vid)
-        return _json({"ok": False, "mode": "READ", "error": f"Identifiant véhicule invalide : '{vehicle_id}'. Attendu : VEH-2000.", "fictive_data": True})
-    vehicle, err = _vehicle_or_error(vid, "get_vehicle_history", "READ")
+        _audit("get_equipment_history", "READ", "invalid_vehicle_id", vid)
+        return _json({"ok": False, "mode": "READ", "error": f"Identifiant véhicule invalide : '{equipment_id}'. Attendu : VEH-2000.", "fictive_data": True})
+    vehicle, err = _vehicle_or_error(vid, "get_equipment_history", "READ")
     if err:
         return err
     interventions = _db().get_history(vid)
-    _audit("get_vehicle_history", "READ", "ok", vid)
+    _audit("get_equipment_history", "READ", "ok", vid)
+    equipment = {
+        "equipment_id": vid,
+        "vehicle_id": vehicle.get("vehicle_id"),
+        "name": f"{vehicle.get('brand', '')} {vehicle.get('model', '')}".strip(),
+        "brand": vehicle.get("brand"), "model": vehicle.get("model"),
+        "year": vehicle.get("year"), "plate": vehicle.get("plate"),
+    }
     return _json({
         "ok": True,
         "mode": "READ",
         "vehicle": vehicle,
+        "equipment": equipment,
         "interventions": interventions,
         "interventions_count": len(interventions),
         # alias de compatibilité
@@ -151,38 +164,44 @@ def get_vehicle_history(vehicle_id: str) -> str:
 
 
 @mcp.tool()
-def get_open_repair_orders(vehicle_id: str = "") -> str:
-    """[LECTURE] Ordres de réparation ouverts ; vehicle_id vide = tous véhicules."""
-    vid = _normalize_vehicle_id(vehicle_id) if vehicle_id else ""
-    denied = _check_read("get_open_repair_orders", vid)
+def get_open_tickets(equipment_id: str = "") -> str:
+    """[LECTURE] Ordres de réparation ouverts ; equipment_id vide = tous véhicules."""
+    vid = _normalize_vehicle_id(equipment_id) if equipment_id else ""
+    denied = _check_read("get_open_tickets", vid)
     if denied:
         return denied
     if vid and not VEHICLE_PATTERN.match(vid):
-        _audit("get_open_repair_orders", "READ", "invalid_vehicle_id", vid)
-        return _json({"ok": False, "mode": "READ", "error": f"Identifiant véhicule invalide : '{vehicle_id}'.", "fictive_data": True})
+        _audit("get_open_tickets", "READ", "invalid_vehicle_id", vid)
+        return _json({"ok": False, "mode": "READ", "error": f"Identifiant véhicule invalide : '{equipment_id}'.", "fictive_data": True})
     orders = _db().get_open_orders(vid or None)
-    _audit("get_open_repair_orders", "READ", "ok", vid)
+    _audit("get_open_tickets", "READ", "ok", vid)
+    # Alias compat : tickets au format historique (ticket_id/equipment_id).
+    tickets = [{**o, "ticket_id": o.get("order_id"), "equipment_id": o.get("vehicle_id")}
+               for o in orders]
     return _json({
         "ok": True,
         "mode": "READ",
         "orders": orders,
         "open_count": len(orders),
-        # alias de compatibilité
-        "tickets": orders,
+        "tickets": tickets,
         "fictive_data": True,
     })
 
 
 @mcp.tool()
-def create_repair_order(vehicle_id: str, title: str, description: str,
-                        approval_token: str, idempotency_key: str) -> str:
+def create_ticket(equipment_id: str, title: str, description: str,
+                  approval_token: str, idempotency_key: str,
+                  priority: str = "medium") -> str:
     """[ÉCRITURE] Crée un ordre de réparation — exige un jeton d'approbation humaine valide."""
-    vid = _normalize_vehicle_id(vehicle_id)
+    vid = _normalize_vehicle_id(equipment_id)
     clean_title = " ".join((title or "").split())
     clean_desc = " ".join((description or "").split())
+    prio = (priority or "medium").strip().lower()
+    if prio not in PRIORITIES:
+        prio = "medium"
     idem = (idempotency_key or "").strip()
     content_sha = hashlib.sha256(f"{vid}|{clean_title}|{clean_desc}".encode("utf-8")).hexdigest()
-    tool = "create_repair_order"
+    tool = "create_ticket"
 
     roles = _caller_roles()
     if not roles & WRITE_ROLES:
@@ -212,11 +231,11 @@ def create_repair_order(vehicle_id: str, title: str, description: str,
             "ok": False,
             "mode": "WRITE",
             "status": "approval_token_invalid",
-            "error": "Crétion refusée : jeton d'approbation absent, invalide ou lié à un autre utilisateur/contenu.",
+            "error": "Création refusée : jeton d'approbation absent, invalide ou lié à un autre utilisateur/contenu.",
             "fictive_data": True,
         })
 
-    order = db.create_order(vid, clean_title, clean_desc, idem, approved_by=caller)
+    order = db.create_order(vid, clean_title, clean_desc, idem, approved_by=caller, priority=prio)
     dedup = bool(order.pop("deduplicated", False))
     _audit(tool, "WRITE", "deduplicated" if dedup else "created", vid, content_sha, order.get("order_id", ""))
     return _json({
