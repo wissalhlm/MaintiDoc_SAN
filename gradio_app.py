@@ -218,46 +218,50 @@ def _monitoring_empty(message: str):
 
 # ----------------------------------------------------------------- style ----
 THEME = gr.themes.Base(
-    primary_hue="blue",
-    neutral_hue="slate",
-    radius_size="sm",
-    font=[gr.themes.GoogleFont("IBM Plex Sans"), "Segoe UI", "sans-serif"],
-    font_mono=[gr.themes.GoogleFont("IBM Plex Mono"), "Consolas", "monospace"],
+    primary_hue="red", neutral_hue="zinc", radius_size="none",
+    font=[gr.themes.GoogleFont("Barlow"), "Segoe UI", "sans-serif"],
 ).set(
-    body_background_fill="#f3f5f7",
-    body_background_fill_dark="#0f1720",
-    block_background_fill="#ffffff",
-    block_background_fill_dark="#17222e",
-    block_border_color="#d9dfe6",
-    block_border_color_dark="#2b3a4a",
-    button_primary_background_fill="#1d5c8a",
-    button_primary_background_fill_hover="#17496e",
-    button_primary_background_fill_dark="#2a74aa",
-    button_primary_background_fill_hover_dark="#3385c0",
+    body_background_fill="#ffffff", body_background_fill_dark="#ffffff",
+    button_primary_background_fill="#c8102e",
+    button_primary_background_fill_hover="#a30d25",
     button_primary_text_color="#ffffff",
-    color_accent="#1d5c8a",
 )
+
+# L'interface est toujours claire, même si Windows est en mode sombre.
+LIGHT_JS = "() => { document.body.classList.remove('dark'); }"
 
 CSS = """
 .gradio-container { max-width: 1240px !important; margin: 0 auto !important; }
-#app-header { background: #14283c; border-bottom: 3px solid #3d8fc7;
-  border-radius: 6px; padding: 18px 24px; }
-#app-header h1 { color: #ffffff; font-size: 1.5rem; font-weight: 600; margin: 0; }
-#app-header p { color: #b9c9d9; margin: 4px 0 0; }
-#login-card { max-width: 420px; width: 100%; margin: 48px auto;
-  background: var(--block-background-fill); padding: 24px;
-  border: 1px solid var(--block-border-color); border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(20, 40, 60, .08); }
-#user-bar { align-items: center; justify-content: space-between;
-  border-bottom: 1px solid var(--block-border-color); padding-bottom: 8px; }
+footer { display: none !important; }
+#login-split { min-height: 82vh; gap: 0; align-items: stretch;
+  border: 1px solid #e4e4e7; }
+#showcase { background: #1c1f24; justify-content: center; padding: 40px;
+  border-bottom: 8px solid #c8102e; }
+#showcase h1 { color: #fff; font: 700 3.4rem "Barlow Condensed", "Barlow", sans-serif;
+  margin: 0; }
+#showcase p { color: #c4c7cd; font-size: 1.1rem; }
+#showcase svg { width: 100%; max-width: 480px; margin-top: 32px; }
+#login-form { justify-content: center; padding: 56px; }
+#login-form h2 { font-size: 1.8rem; margin: 0; }
+#user-bar { align-items: center; border-bottom: 3px solid #c8102e;
+  padding-bottom: 8px; }
+#brand { font-size: 1.4rem; font-weight: 700; }
 #logout { flex: 0 0 auto; min-width: 150px; }
 #refresh { align-self: flex-end; width: auto; min-width: 160px; }
-.section-title h3 { font-size: 1rem; font-weight: 600; margin: 12px 0 0; }
-footer { display: none !important; }
+.section-title h3 { font-size: 1rem; margin: 12px 0 0; }
 """
 
-HEADER = """<div id="app-header"><h1>MaintiDoc</h1>
-<p>Assistant de maintenance automobile</p></div>"""
+SHOWCASE = """<h1>MaintiDoc</h1>
+<p>Du symptôme à l’ordre de réparation, documents à l’appui.</p>
+<svg viewBox="0 0 480 270" role="img" aria-label="Voiture vue de face">
+  <path fill="none" stroke="#e4e4e7" stroke-width="3" stroke-linejoin="round"
+    d="M90 130l42-78q8-14 24-16q84-10 168 0q16 2 24 16l42 78q26 10 26 40v52H64v-52q0-30 26-40z
+       M90 130q150-22 300 0 M120 120l34-62q86-10 172 0l34 62q-120-14-240 0z
+       M90 135l-34-6v-20l48 4 M390 135l34-6v-20l-48 4 M80 222v26h54v-26 M346 222v26h54v-26"/>
+  <path fill="#ffffff" d="M84 164l78 10-8 22-64-6z M396 164l-78 10 8 22 64-6z"/>
+  <path fill="none" stroke="#c8102e" stroke-width="4"
+    d="M182 172h116l-12 30h-92z M16 262h448"/>
+</svg>"""
 
 
 # ------------------------------------------------------------------ UI -----
@@ -269,17 +273,19 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
         chat = gr.State([])
         proposed_order = gr.State(None)
 
-        gr.HTML(HEADER, padding=False)
-
-        with gr.Column(elem_id="login-card") as login_panel:
-            gr.Markdown("## Connexion")
-            username = gr.Textbox(label="Utilisateur")
-            password = gr.Textbox(label="Mot de passe", type="password")
-            login_button = gr.Button("Se connecter", variant="primary")
-            login_status = gr.Markdown()
+        with gr.Row(elem_id="login-split") as login_panel:
+            with gr.Column(elem_id="showcase", min_width=340):
+                gr.HTML(SHOWCASE, padding=False)
+            with gr.Column(elem_id="login-form", min_width=340):
+                gr.Markdown("## Connexion\nAccédez à votre atelier.")
+                username = gr.Textbox(label="Identifiant")
+                password = gr.Textbox(label="Mot de passe", type="password")
+                login_button = gr.Button("Se connecter", variant="primary")
+                login_status = gr.Markdown()
 
         with gr.Column(visible=False) as workspace:
             with gr.Row(elem_id="user-bar"):
+                gr.HTML("MaintiDoc", elem_id="brand", padding=False)
                 user_label = gr.Markdown()
                 logout_button = gr.Button("Se déconnecter", size="sm",
                                           scale=0, elem_id="logout")
@@ -360,7 +366,7 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
                 gr.update(visible=not is_admin),  # monitoring_denied
             )
 
-        login_event = login_button.click(
+        login_button.click(
             do_login,
             inputs=[username, password, session, chat],
             outputs=[session, login_status, chat, login_panel, workspace,
@@ -369,20 +375,17 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
 
         # ---------------------------------------------------------- logout ---
         def do_logout(state: dict, history: list):
-            return ({}, "Session fermée.", [],
+            return ({}, "Session fermée.", history,
                     gr.update(visible=True), gr.update(visible=False),
-                    "", "", "", [], "", None, "", "", "",
-                    None, gr.update(visible=False), "",
+                    "", "", None, gr.update(visible=False), "",
                     gr.update(visible=False), gr.update(visible=True))
 
         logout_button.click(
             do_logout,
             inputs=[session, chat],
             outputs=[session, login_status, chat, login_panel, workspace,
-                     user_label, username, password, chatbot, question, image,
-                     citations, approval_note, approval_result, proposed_order,
-                     approve_button, monitoring_status, monitoring_panel,
-                     monitoring_denied],
+                     user_label, approval_result, proposed_order, approve_button,
+                     monitoring_status, monitoring_panel, monitoring_denied],
         )
 
         # ------------------------------------------------------------- ask ---
@@ -482,18 +485,6 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
                 f"Données réelles actualisées — {time.strftime('%H:%M:%S')}",
             )
 
-        def on_login_monitoring(state: dict, ev: str, actor: str):
-            if (state or {}).get("role") != "admin":
-                return _monitoring_empty("")
-            return on_refresh(state, ev, actor)
-
-        login_event.then(
-            on_login_monitoring,
-            inputs=[session, event_filter, actor_filter],
-            outputs=[services_df, agents_df, mcp_df, tickets_df, logs_df,
-                     monitoring_status],
-        )
-
         refresh_button.click(
             on_refresh,
             inputs=[session, event_filter, actor_filter],
@@ -508,4 +499,4 @@ if __name__ == "__main__":
     build_app().launch(
         server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"),
         server_port=7860, show_error=True,
-        theme=THEME, css=CSS)
+        theme=THEME, css=CSS, js=LIGHT_JS)
