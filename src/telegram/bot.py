@@ -22,13 +22,18 @@ import logging
 import os
 import re
 import secrets
+import tempfile
 import time
+from pathlib import Path
 
 import httpx
 from dotenv import load_dotenv
 
+from src.telegram import avatar
+
 load_dotenv()
 logger = logging.getLogger("maintidoc.telegram")
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 API = os.getenv("MAINTIDOC_API_URL", "http://localhost:8000").rstrip("/")
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
@@ -226,6 +231,63 @@ def _download_photo(photo: list[dict]) -> str | None:
         image_response = client.get(f"{file_url}/{file_path}")
         image_response.raise_for_status()
         return base64.b64encode(image_response.content).decode("ascii")
+
+
+def _download_voice(voice: dict) -> Path:
+    """Download Telegram voice/audio to a temporary local file."""
+    file_id = voice.get("file_id")
+    if not file_id:
+        raise ValueError("Message vocal sans identifiant de fichier.")
+    file_info = _tg("getFile", file_id=file_id)
+    file_path = file_info.get("file_path")
+    if not file_path:
+        raise RuntimeError("Fichier vocal Telegram sans chemin.")
+    file_url = TG.replace("api.telegram.org/bot", "api.telegram.org/file/bot")
+    with httpx.Client(timeout=60) as client:
+        response = client.get(f"{file_url}/{file_path}")
+        response.raise_for_status()
+    suffix = Path(file_path).suffix or ".ogg"
+    with tempfile.NamedTemporaryFile(
+            prefix="maintidoc-telegram-voice-", suffix=suffix, delete=False) as audio:
+        audio.write(response.content)
+        return Path(audio.name)
+
+
+def _send_video(chat_id: int, video_path: str | Path) -> dict:
+    """Upload an MP4 using Telegram's multipart sendVideo endpoint."""
+    path = Path(video_path)
+    with httpx.Client(timeout=120) as client, path.open("rb") as video:
+        response = client.post(
+            f"{TG}/sendVideo",
+            data={"chat_id": str(chat_id)},
+            files={"video": (path.name, video, "video/mp4")},
+        )
+        response.raise_for_status()
+        payload = response.json()
+    if not payload.get("ok"):
+        raise RuntimeError("Telegram a refusé la vidéo.")
+    result = payload.get("result") or {}
+    return result if isinstance(result, dict) else {}
+
+
+def _send_avatar(chat_id: int, data: dict, action: dict | None) -> None:
+    video_path = None
+    try:
+        readout = avatar.speech_text(data, _safety_warnings(data, action))
+        if not readout:
+            return
+        video_path = avatar.create_avatar_video(readout)
+        _send_video(chat_id, video_path)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Échec de la génération ou de l’envoi vidéo (%s).",
+                       type(exc).__name__)
+    finally:
+        if video_path is not None:
+            try:
+                Path(video_path).unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("Échec du nettoyage vidéo (%s).",
+                               type(exc).__name__)
 
 
 def _plain_text(value: object) -> str:
@@ -431,7 +493,7 @@ def handle_update(update: dict) -> None:
         _send(
             chat_id,
             "Bonjour ! Posez une question sur un document, envoyez une photo avec une légende, "
-            "ou consultez l'historique d'un véhicule.\n"
+            "un message vocal, ou consultez l'historique d'un véhicule.\n"
             "Exemples : « Comment tester la sonde lambda ? », « Analyse cette photo », "
             "« /historique VEH-2000 ».",
         )
@@ -457,15 +519,38 @@ def handle_update(update: dict) -> None:
         return
 
     photo = message.get("photo") or []
+    voice = message.get("voice") or message.get("audio")
     caption = str(message.get("caption") or text or "").strip()
-    if not caption and not photo:
-        _send(chat_id, "Envoyez une question ou une photo à analyser.")
+    if not caption and not photo and not voice:
+        _send(chat_id, "Envoyez une question ou une photo à analyser, ou un message vocal.")
         return
+
+    question = caption
+    if voice:
+        voice_path = None
+        try:
+            voice_path = _download_voice(voice)
+            question = avatar.transcribe_voice(voice_path).strip()
+            if not question:
+                raise ValueError("La transcription est vide.")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Échec de la transcription vocale (%s).",
+                           type(exc).__name__)
+            _send(chat_id, "Je n’ai pas pu transcrire ce vocal. Merci de le répéter.")
+            return
+        finally:
+            if voice_path is not None:
+                try:
+                    voice_path.unlink(missing_ok=True)
+                except OSError as exc:
+                    logger.warning("Échec du nettoyage vocal (%s).",
+                                   type(exc).__name__)
+        _send(chat_id, f"<b>Transcription</b>\n{_safe(question)}")
 
     waiting = _send(chat_id, "🔎 Analyse en cours…")
     try:
         image_b64 = _download_photo(photo) if photo else None
-        question = caption or "Que faut-il analyser sur cette image ?"
+        question = question or "Que faut-il analyser sur cette image ?"
         result = _ask_api(question, identity, image_b64)
         action = _action_from_response(result)
         keyboard = None
@@ -488,6 +573,7 @@ def handle_update(update: dict) -> None:
             _format_answer(result, action),
             keyboard,
         )
+        _send_avatar(chat_id, result, action)
     except Exception as exc:  # noqa: BLE001
         _replace_waiting(chat_id, waiting.get("message_id"), _error_message(exc))
 

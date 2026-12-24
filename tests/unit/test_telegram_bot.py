@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 from html.parser import HTMLParser
+from pathlib import Path
 
 import httpx
 import pytest
@@ -495,3 +496,147 @@ def test_api_headers_use_service_token_and_username(monkeypatch):
     assert seen["headers"]["X-Service-Token"] == "svc-secret"
     assert seen["headers"]["X-On-Behalf-Of"] == "alice"
     assert seen["json"]["conversation_id"] == "tg-17"
+
+
+# -------------------------------------------------------- vocal et avatar ---
+def test_unauthorized_voice_is_refused_before_download(monkeypatch):
+    sent = []
+
+    def forbidden_download(_voice):
+        raise AssertionError("Le vocal ne doit pas être téléchargé.")
+
+    monkeypatch.setattr(bot, "_download_voice", forbidden_download)
+    monkeypatch.setattr(bot, "_send",
+                        lambda chat_id, text, **kwargs: sent.append(text) or {})
+
+    bot.handle_update(_message(user_id=999, text="",
+                                voice={"file_id": "private-voice"}))
+
+    assert any("Accès refusé" in text for text in sent)
+
+
+def test_voice_is_transcribed_displayed_answered_then_sent_as_video(
+        monkeypatch, tmp_path):
+    events = []
+    voice_path = tmp_path / "voice.ogg"
+    voice_path.write_bytes(b"telegram audio")
+    video_path = tmp_path / "avatar.mp4"
+    video_path.write_bytes(b"video")
+
+    monkeypatch.setattr(bot, "_download_voice",
+                        lambda voice: events.append(("download", voice["file_id"]))
+                        or voice_path)
+    monkeypatch.setattr(
+        bot.avatar, "transcribe_voice",
+        lambda path: events.append(("transcribe", Path(path).read_bytes()))
+        or "Comment contrôler le freinage ?")
+    monkeypatch.setattr(
+        bot, "_send",
+        lambda chat_id, text, **kwargs: events.append(("send", text))
+        or {"message_id": 5})
+    monkeypatch.setattr(
+        bot, "_ask_api",
+        lambda question, identity, image=None: events.append(("ask", question))
+        or {"status": "answered", "answer": "Contrôlez les plaquettes."})
+    monkeypatch.setattr(
+        bot, "_replace_waiting",
+        lambda chat_id, message_id, text, reply_markup=None:
+        events.append(("written", text)))
+    monkeypatch.setattr(
+        bot.avatar, "create_avatar_video",
+        lambda text: events.append(("synthesize", text)) or video_path)
+    monkeypatch.setattr(
+        bot, "_send_video",
+        lambda chat_id, path: events.append(("video", Path(path).read_bytes()))
+        or {})
+
+    bot.handle_update(_message(
+        user_id=17, text="", voice={"file_id": "voice-1"}))
+
+    transcript_index = next(i for i, event in enumerate(events)
+                            if event[0] == "send" and "Transcription" in event[1])
+    written_index = next(i for i, event in enumerate(events)
+                         if event[0] == "written")
+    video_index = next(i for i, event in enumerate(events)
+                       if event[0] == "video")
+    assert transcript_index < written_index < video_index
+    assert ("ask", "Comment contrôler le freinage ?") in events
+    assert not voice_path.exists()
+    assert not video_path.exists()
+
+
+def test_failed_transcription_requests_repeat_and_skips_api(monkeypatch, tmp_path):
+    sent = []
+    voice_path = tmp_path / "voice.ogg"
+    voice_path.write_bytes(b"audio")
+    monkeypatch.setattr(bot, "_download_voice", lambda voice: voice_path)
+    monkeypatch.setattr(
+        bot.avatar, "transcribe_voice",
+        lambda _path: (_ for _ in ()).throw(RuntimeError("transcription indisponible")))
+    monkeypatch.setattr(bot, "_ask_api",
+                        lambda *args, **kwargs: pytest.fail("L’API ne doit pas être appelée."))
+    monkeypatch.setattr(bot, "_send",
+                        lambda chat_id, text, **kwargs: sent.append(text) or {})
+
+    bot.handle_update(_message(
+        user_id=17, text="", audio={"file_id": "audio-1"}))
+
+    assert any("répéter" in text for text in sent)
+    assert not voice_path.exists()
+
+
+def test_video_upload_uses_multipart_send_video(monkeypatch, tmp_path):
+    seen = {}
+    video = tmp_path / "answer.mp4"
+    video.write_bytes(b"mp4 content")
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"ok": True, "result": {"message_id": 77}}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def post(self, url, data=None, files=None):
+            seen["url"] = url
+            seen["data"] = data
+            seen["filename"], file_handle, seen["content_type"] = files["video"]
+            seen["content"] = file_handle.read()
+            return FakeResponse()
+
+    monkeypatch.setattr(bot.httpx, "Client", FakeClient)
+    result = bot._send_video(101, video)
+
+    assert seen["url"].endswith("/sendVideo")
+    assert seen["data"] == {"chat_id": "101"}
+    assert seen["filename"] == "answer.mp4"
+    assert seen["content_type"] == "video/mp4"
+    assert seen["content"] == b"mp4 content"
+    assert result["message_id"] == 77
+
+
+def test_avatar_failure_does_not_replace_written_answer(monkeypatch):
+    displays = []
+    monkeypatch.setattr(bot, "_send", lambda *args, **kwargs: {"message_id": 5})
+    monkeypatch.setattr(bot, "_replace_waiting",
+                        lambda *args, **kwargs: displays.append(args))
+    monkeypatch.setattr(bot, "_ask_api", lambda *args, **kwargs: {
+        "status": "answered", "answer": "Vérifiez le niveau d’huile."})
+    monkeypatch.setattr(
+        bot.avatar, "create_avatar_video",
+        lambda _text: (_ for _ in ()).throw(RuntimeError("Piper absent")))
+
+    bot.handle_update(_message(user_id=17, text="Vérifier l’huile ?"))
+
+    assert len(displays) == 1
+    assert "Vérifiez le niveau d’huile" in displays[0][2]
