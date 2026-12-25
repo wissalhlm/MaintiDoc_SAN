@@ -113,6 +113,10 @@ axes:
     label: "Électricité / faisceaux"
     core: false
     keywords:
+      - voyant
+      - temoin
+      - témoin
+      - tableau de bord
       - faisceau
       - fusible
       - boitier fusible

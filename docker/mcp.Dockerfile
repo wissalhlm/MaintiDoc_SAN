@@ -2,6 +2,8 @@
 # Construction : docker compose build mcp
 FROM python:3.11-slim
 
+ENV PIP_DEFAULT_TIMEOUT=300 PIP_RETRIES=10
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONIOENCODING=utf-8 \
     PIP_NO_CACHE_DIR=1 \

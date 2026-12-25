@@ -14,6 +14,7 @@ Configurez MAINTIDOC_API_URL si l'API n'est pas sur http://127.0.0.1:8000.
 from __future__ import annotations
 
 import base64
+import csv
 import html
 import mimetypes
 import os
@@ -108,7 +109,7 @@ def _citation_html(citations: list[dict], token: str) -> str:
         url = (f"{base}/v1/documents/{quote(document_id, safe='')}/source"
                f"?access_token={quote(token, safe='')}#page={page}")
         cards.append(
-            '<div style="padding:10px;margin:6px 0;border-left:3px solid #3d8fc7;'
+            '<div style="padding:10px;margin:6px 0;border-left:3px solid #1683ff;'
             'background:var(--block-background-fill)">'
             f"<strong>{ref}</strong><br>"
             f'<a href="{html.escape(url, quote=True)}" target="_blank" '
@@ -184,6 +185,33 @@ def _mcp_rows(mcp: dict) -> list[list[str]]:
     return rows
 
 
+def _banner(name: str = "") -> str:
+    hello = f"Bonjour {html.escape(name)}" if name else "Bonjour"
+    return (f"<h2>{hello} 👋</h2><p>Décrivez la panne ou le voyant : "
+            "vous obtenez une réponse avec ses sources.</p>")
+
+
+def _documents_html(session: dict) -> str:
+    """Catalogue corpus.csv filtré par rôle ; l'API revérifie l'accès à l'ouverture."""
+    user = session or {}
+    path = Path(__file__).parent / "data" / "corpus.csv"
+    if not user.get("token") or not path.exists():
+        return ""
+    rows = []
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        for doc in csv.DictReader(handle):
+            roles = (doc.get("droits") or "").split(";")
+            if user.get("role") != "admin" and roles != [""] and user.get("role") not in roles:
+                continue
+            url = (f"{_api_base()}/v1/documents/{quote(doc['document_id'], safe='')}/source"
+                   f"?access_token={quote(user['token'], safe='')}")
+            rows.append(f"<tr><td>{html.escape(doc.get('titre') or doc.get('title') or doc['document_id'])}</td>"
+                        f"<td>{html.escape(doc.get('axe') or '')}</td>"
+                        f'<td><a href="{html.escape(url)}" target="_blank" rel="noopener">Ouvrir</a></td></tr>')
+    return ("<table style='width:100%'><tr><th>Document</th><th>Domaine</th><th></th></tr>"
+            + "".join(rows) + "</table>")
+
+
 def _ticket_rows(tickets: dict) -> list[list[str]]:
     recent = tickets.get("recent") or []
     if not recent:
@@ -218,12 +246,12 @@ def _monitoring_empty(message: str):
 
 # ----------------------------------------------------------------- style ----
 THEME = gr.themes.Base(
-    primary_hue="red", neutral_hue="zinc", radius_size="none",
+    primary_hue="blue", neutral_hue="slate", radius_size="lg",
     font=[gr.themes.GoogleFont("Barlow"), "Segoe UI", "sans-serif"],
 ).set(
-    body_background_fill="#ffffff", body_background_fill_dark="#ffffff",
-    button_primary_background_fill="#c8102e",
-    button_primary_background_fill_hover="#a30d25",
+    body_background_fill="#eef3fa", body_background_fill_dark="#eef3fa",
+    button_primary_background_fill="#0b63d8",
+    button_primary_background_fill_hover="#084aa3",
     button_primary_text_color="#ffffff",
 )
 
@@ -235,16 +263,20 @@ CSS = """
 footer { display: none !important; }
 #login-split { min-height: 82vh; gap: 0; align-items: stretch;
   border: 1px solid #e4e4e7; }
-#showcase { background: #1c1f24; justify-content: center; padding: 40px;
-  border-bottom: 8px solid #c8102e; }
+#showcase { background: linear-gradient(160deg,#06142b,#0d2f63); justify-content: center; padding: 40px;
+  border-bottom: 8px solid #1683ff; }
 #showcase h1 { color: #fff; font: 700 3.4rem "Barlow Condensed", "Barlow", sans-serif;
   margin: 0; }
 #showcase p { color: #c4c7cd; font-size: 1.1rem; }
 #showcase svg { width: 100%; max-width: 480px; margin-top: 32px; }
 #login-form { justify-content: center; padding: 56px; }
 #login-form h2 { font-size: 1.8rem; margin: 0; }
-#user-bar { align-items: center; border-bottom: 3px solid #c8102e;
-  padding-bottom: 8px; }
+#user-bar { align-items: center; background: #06142b; border-radius: 12px; padding: 12px 20px; }
+#user-bar, #user-bar * { color: #fff; }
+#logout { background: #0b63d8; }
+#login-split { border-radius: 16px; overflow: hidden; background: #fff; }
+#hero { background: linear-gradient(115deg,#06142b 55%,#0b63d8); border-radius: 16px; padding: 28px 32px; }
+#hero h2, #hero p { color: #fff; margin: 0 0 6px; }
 #brand { font-size: 1.4rem; font-weight: 700; }
 #logout { flex: 0 0 auto; min-width: 150px; }
 #refresh { align-self: flex-end; width: auto; min-width: 160px; }
@@ -259,7 +291,7 @@ SHOWCASE = """<h1>MaintiDoc</h1>
        M90 130q150-22 300 0 M120 120l34-62q86-10 172 0l34 62q-120-14-240 0z
        M90 135l-34-6v-20l48 4 M390 135l34-6v-20l-48 4 M80 222v26h54v-26 M346 222v26h54v-26"/>
   <path fill="#ffffff" d="M84 164l78 10-8 22-64-6z M396 164l-78 10 8 22 64-6z"/>
-  <path fill="none" stroke="#c8102e" stroke-width="4"
+  <path fill="none" stroke="#1683ff" stroke-width="4"
     d="M182 172h116l-12 30h-92z M16 262h448"/>
 </svg>"""
 
@@ -277,7 +309,7 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
             with gr.Column(elem_id="showcase", min_width=340):
                 gr.HTML(SHOWCASE, padding=False)
             with gr.Column(elem_id="login-form", min_width=340):
-                gr.Markdown("## Connexion\nAccédez à votre atelier.")
+                gr.Markdown("## 🚘 Connexion\nAccédez à votre atelier.")
                 username = gr.Textbox(label="Identifiant")
                 password = gr.Textbox(label="Mot de passe", type="password")
                 login_button = gr.Button("Se connecter", variant="primary")
@@ -290,9 +322,17 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
                 logout_button = gr.Button("Se déconnecter", size="sm",
                                           scale=0, elem_id="logout")
 
-            with gr.Tabs():
+            with gr.Tabs() as tabs:
+                with gr.Tab("🏠 Accueil", id="home"):
+                    hero = gr.HTML(_banner(), elem_id="hero", padding=False)
+                    gr.Markdown("### Exemples de questions")
+                    with gr.Row():
+                        examples = [gr.Button(text) for text in (
+                            "Le voyant de batterie est allumé, que faire ?",
+                            "Mon voyant moteur clignote, puis-je rouler ?",
+                            "Comment contrôler un capteur de vilebrequin ?")]
                 # ------------------------------------------------ A. Assistant
-                with gr.Tab("Assistant"):
+                with gr.Tab("💬 Assistant", id="assistant"):
                     with gr.Row():
                         with gr.Column(scale=3, min_width=420):
                             chatbot = gr.Chatbot(label="Conversation", height=480)
@@ -311,8 +351,18 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
                                                        variant="primary", visible=False)
                             approval_result = gr.Markdown()
 
+                with gr.Tab("🎫 Tickets"):
+                    ticket_note = gr.Markdown()
+                    my_tickets = gr.Dataframe(
+                        headers=["Ticket", "Véhicule", "Titre", "Statut", "Par"],
+                        datatype=["str"] * 5, interactive=False)
+                    ticket_refresh = gr.Button("Actualiser les tickets")
+
+                with gr.Tab("📚 Documents"):
+                    documents = gr.HTML()
+
                 # ------------------------------------------------ B. Monitoring
-                with gr.Tab("Monitoring"):
+                with gr.Tab("📊 Monitoring"):
                     monitoring_denied = gr.Markdown(
                         "⛔ Monitoring réservé aux administrateurs.", visible=False)
                     with gr.Column(visible=False) as monitoring_panel:
@@ -366,12 +416,34 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
                 gr.update(visible=not is_admin),  # monitoring_denied
             )
 
+        for button in examples:
+            button.click(lambda text: (text, gr.Tabs(selected="assistant")),
+                         inputs=[button], outputs=[question, tabs])
+
+        def load_tickets(state: dict):
+            user = state or {}
+            if user.get("role") != "admin":
+                return [], "La liste des tickets est réservée aux administrateurs."
+            try:
+                data = api_monitoring(user)
+            except Exception as exc:  # noqa: BLE001
+                return [], f"Tickets indisponibles : {_fmt_error(exc)}"
+            return _ticket_rows(data.get("tickets") or {}), ""
+
+        def load_pages(state: dict):
+            return (_banner((state or {}).get("display_name", "")),
+                    _documents_html(state), *load_tickets(state))
+
+        ticket_refresh.click(load_tickets, inputs=[session],
+                             outputs=[my_tickets, ticket_note])
+
         login_button.click(
             do_login,
             inputs=[username, password, session, chat],
             outputs=[session, login_status, chat, login_panel, workspace,
                      user_label, monitoring_panel, monitoring_denied],
-        )
+        ).then(load_pages, inputs=[session],
+               outputs=[hero, documents, my_tickets, ticket_note])
 
         # ---------------------------------------------------------- logout ---
         def do_logout(state: dict, history: list):
@@ -386,7 +458,8 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
             outputs=[session, login_status, chat, login_panel, workspace,
                      user_label, approval_result, proposed_order, approve_button,
                      monitoring_status, monitoring_panel, monitoring_denied],
-        )
+        ).then(load_pages, inputs=[session],
+               outputs=[hero, documents, my_tickets, ticket_note])
 
         # ------------------------------------------------------------- ask ---
         def on_ask(prompt: str, img, state: dict, history: list):

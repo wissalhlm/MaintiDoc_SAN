@@ -25,3 +25,14 @@ AUTO-HS-007,Brochure pièces de rechange diesel Bosch,_hors_sujet/brochure_recha
 AUTO-HS-008,Brochure relais Bosch,_hors_sujet/brochure_relais.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
 AUTO-HS-009,Fiche produit outillage injecteurs BTG 5120,_hors_sujet/factsheet_btg_5120_fr_89449.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
 AUTO-HS-010,Brochure Bosch eXchange démarreurs et alternateurs,_hors_sujet/rm_bx_brosch_re_fr_cd2016_85599.pdf,autre,catalogue_commercial,Bosch,fr,,,chef_atelier
+AUTO-VOY-001,Voyants du tableau de bord - Signification et conduite à tenir,automobile/voyants-tableau-de-bord.pdf,electricite,guide_technique,MaintiDoc,fr,,,technicien;chef_atelier
+AUTO-CAP-003,Capteur de température du liquide de refroidissement,automobile/Capteur de température du liquide de refroidissement _ HELLA.pdf,capteurs,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-CAP-004,Capteur de vilebrequin (PMH) - Contrôle et défaillance,automobile/Capteur de vilebrequin _ Capteur PMH - contrôle & défaillance _ HELLA.pdf,capteurs,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-ECH-003,Recyclage des gaz d’échappement et vanne EGR,automobile/Recyclage des gaz d'échappement et vanne EGR _ HELLA.pdf,echappement,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-VOY-002,Infographie des voyants du tableau de bord,automobile/infographie voyants tableau de bord.pdf,electricite,guide_technique,,fr,,,technicien;chef_atelier
+AUTO-VOY-003,Vue d’ensemble des témoins au cockpit,automobile/T-moins-au-cockpit.pdf,electricite,guide_technique,,fr,,,technicien;chef_atelier
+AUTO-VOY-004,Principaux voyants lumineux - Que faire,automobile/voyant-lumineux-tableau-de-bord.pdf,electricite,guide_technique,,fr,,,technicien;chef_atelier
+AUTO-ELEC-001,Électronique véhicule simplifiée (HELLA),automobile/electronics_made_easy_1_french.pdf,electricite,guide_technique,HELLA,fr,,,technicien;chef_atelier
+AUTO-VOY-005,Guide illustré des voyants du tableau de bord,automobile/que-signifient-voyants-tableau-bord-guide.pdf,electricite,guide_technique,,fr,,,technicien;chef_atelier
+AUTO-VOY-006,Ford Puma - Vérifications intérieures,automobile/Vérifications Intérieures FORD PUMA_compressed.pdf,electricite,guide_technique,,fr,,,technicien;chef_atelier
+AUTO-FRE-DUP,Remplacer les disques et étriers de frein (copie),automobile/Remplacer les disques de frein et les étriers de frein _ HELLA (1).pdf,freinage,guide_technique,HELLA,fr,,,technicien;chef_atelier

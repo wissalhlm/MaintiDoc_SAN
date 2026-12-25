@@ -2,6 +2,8 @@
 # Construction : docker compose --profile telegram build telegram
 FROM python:3.11-slim
 
+ENV PIP_DEFAULT_TIMEOUT=300 PIP_RETRIES=10
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONIOENCODING=utf-8 \
     PIP_NO_CACHE_DIR=1 \
@@ -10,9 +12,14 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends ffmpeg && \
-    rm -rf /var/lib/apt/lists/*
+RUN for attempt in 1 2 3; do \
+        rm -rf /var/lib/apt/lists/*; \
+        apt-get -o Acquire::Retries=3 -o Acquire::http::No-Cache=true update && \
+        apt-get -o Acquire::Retries=3 -o Acquire::http::No-Cache=true \
+            install -y --no-install-recommends ffmpeg && break; \
+        if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+        sleep 5; \
+    done && rm -rf /var/lib/apt/lists/*
 
 COPY requirements-docker.txt ./
 RUN python -m pip install --upgrade pip && \

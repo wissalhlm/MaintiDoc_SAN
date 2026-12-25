@@ -87,6 +87,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./storage:/app/storage
+      - ./data:/app/data
       - hf-cache:/root/.cache/huggingface
     ports:
       - "8000:8000"
