@@ -7,11 +7,68 @@ Assistant documentaire de diagnostic et de maintenance automobile. Il répond au
 - Recherche hybride dans Qdrant (texte et images), fusion RRF et reranking
 - Orchestration par agents LangGraph
 - Serveur MCP à 3 outils : `get_equipment_history`, `get_open_tickets`, `create_ticket`
-- Création de ticket uniquement après approbation humaine
+- Création de ticket uniquement après approbation humaine (approuver ou rejeter)
+- Historique de session, documentation réservée à l’administrateur, images des voyants
 - API FastAPI, interface Gradio, bot Telegram (texte, photo, vocal, avatar)
 - Suivi avec MLflow et LangSmith (optionnel)
 
 Les véhicules, interventions et tickets de démonstration sont fictifs.
+
+## Les agents et leur communication
+
+Les agents ne s'envoient pas de messages entre eux. Ils lisent et complètent un **état partagé** (`AgentState`) dans un graphe LangGraph. L'orchestrateur choisit les agents par des règles, puis ils s'exécutent l'un après l'autre.
+
+```mermaid
+flowchart TD
+    U["Gradio / Telegram"] --> API["API FastAPI<br/>authentification et rôle"]
+    API --> O["orchestrateur<br/>choisit les agents"]
+    O -->|"historique, tickets"| M["agent_maintenance"]
+    O -->|"question documentaire"| D["agent_documentaire"]
+    O -->|"photo, demande visuelle"| V["agent_vision"]
+    M -->|"si sélectionné"| D
+    M -->|"si sélectionné"| V
+    D -->|"si sélectionné"| V
+    M --> C["verify_answer<br/>contrôle des citations"]
+    D --> C
+    V --> C
+    C --> R["Réponse"]
+    O -->|"précision requise ou erreur"| R
+
+    M <-.-> T[("Outils MCP et<br/>brouillons de tickets")]
+    D <-.-> Q[("Qdrant")]
+    D <-.-> L["Ollama"]
+    V <-.-> L
+```
+
+| Agent | Rôle |
+|---|---|
+| `orchestrateur` | Analyse la question et sélectionne les agents |
+| `agent_maintenance` | Consulte l'historique et les tickets, prépare un brouillon |
+| `agent_documentaire` | Recherche les preuves et rédige la réponse citée |
+| `agent_vision` | Traite les photos et les demandes visuelles |
+| `verify_answer` | Vérifie les citations et complète la réponse |
+
+Un agent peut aussi arrêter le traitement en cas d'erreur ou de demande de précision. Un brouillon de ticket attend la décision d'un administrateur (approuver ou rejeter).
+
+## Suivre les agents dans LangSmith
+
+Dans `.env` :
+
+```env
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=votre_cle
+LANGSMITH_PROJECT=maintidoc
+# Compte en région UE uniquement :
+# LANGSMITH_ENDPOINT=https://eu.api.smith.langchain.com
+```
+
+Puis recréer le conteneur et poser une question :
+
+```bash
+docker compose up -d api
+```
+
+Dans LangSmith, ouvrir le projet `maintidoc` puis la trace `run_agent`. Elle montre `orchestrateur`, les agents réellement sélectionnés et `verify_answer`. Les données sensibles sont masquées, ainsi que les questions et réponses liées à la maintenance.
 
 ## Démarrage avec Docker
 
@@ -95,4 +152,3 @@ gradio_app.py  interface web
 
 - Sur CPU seul, les réponses peuvent être lentes.
 - Les citations doivent être vérifiées avant toute intervention.
-- En production, placer les services derrière TLS et remplacer tous les secrets par défaut.
