@@ -303,9 +303,23 @@ def _invoke_with_optional_langsmith_tracing(graph, initial):
     from langsmith import Client
     from src.security.redaction import redact_sensitive_data
 
+    # LANGSMITH_SHOW_CONTENT=true : questions et réponses visibles, y compris
+    # pour la maintenance (les secrets, titres et descriptions restent masqués).
+    show_content = os.environ.get("LANGSMITH_SHOW_CONTENT", "").strip().lower() == "true"
+
+    def readable(value):
+        """Question / réponse en tête, pour l'aperçu Input / Output."""
+        if not isinstance(value, dict):
+            return value
+        answer = value.get("answer")
+        if isinstance(answer, dict) and "answer" in answer:
+            value = {**value, "answer": answer["answer"]}
+        first = [k for k in ("answer", "question") if value.get(k)][:1]
+        return {**{k: value[k] for k in first}, **value}
+
     def trace_anonymizer(payload):
-        redacted = redact_sensitive_data(payload)
-        if not (
+        redacted = readable(redact_sensitive_data(payload))
+        if show_content or not (
             "agent_maintenance" in selected_agents
             or initial.get("maintenance_trace_redaction")
         ):

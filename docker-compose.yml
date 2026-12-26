@@ -83,6 +83,7 @@ services:
       LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-}
       LANGSMITH_AGENT_ID: ${LANGSMITH_AGENT_ID:-}
       LANGSMITH_AGENT_ENVIRONMENT: ${LANGSMITH_AGENT_ENVIRONMENT:-}
+      LANGSMITH_SHOW_CONTENT: ${LANGSMITH_SHOW_CONTENT:-false}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
