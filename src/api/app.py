@@ -285,6 +285,20 @@ def login(req: LoginRequest) -> dict[str, Any]:
     }
 
 
+@app.get("/v1/history")
+def history(user: AuthenticatedUser = Depends(get_current_user)) -> dict[str, Any]:
+    """Questions de l'utilisateur connecté uniquement."""
+    from src.services.history import read_history
+    return {"items": read_history(_settings().storage_dir, user.username)}
+
+
+@app.delete("/v1/history")
+def delete_history(user: AuthenticatedUser = Depends(get_current_user)) -> dict[str, Any]:
+    from src.services.history import clear_history
+    clear_history(_settings().storage_dir, user.username)
+    return {"ok": True}
+
+
 @app.post("/v1/ask")
 def ask(req: AskRequest, user: AuthenticatedUser = Depends(get_current_user)) -> dict[str, Any]:
     from src.agents.workflow import run_agent
@@ -297,6 +311,13 @@ def ask(req: AskRequest, user: AuthenticatedUser = Depends(get_current_user)) ->
             image_bytes = base64.b64decode(req.image_b64)
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=400, detail=f"image_b64 invalide : {exc}") from exc
+
+    if (req.question or "").strip():
+        from src.services.history import add_question
+        try:
+            add_question(_settings().storage_dir, user.username, req.question)
+        except OSError:
+            pass  # l'historique ne doit jamais bloquer une réponse
 
     t0 = time.perf_counter()
     try:

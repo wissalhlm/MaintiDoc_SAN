@@ -399,7 +399,8 @@ def _format_answer(data: dict, action: dict | None = None) -> str:
         )
 
     uncertainties = [
-        str(item).strip() for item in data.get("uncertainties") or [] if str(item).strip()
+        str(item).strip() for item in data.get("uncertainties") or []
+        if str(item).strip() and "garde-fou code" not in str(item)
     ]
     if uncertainties:
         uncertainty_text = "\n".join(f"• {_safe(item)}" for item in uncertainties)

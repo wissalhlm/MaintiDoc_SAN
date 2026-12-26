@@ -140,6 +140,8 @@ def _answer_text(result: dict) -> str:
         parts.append(f"**Statut : {html.escape(status)}**")
     parts.append(html.escape(str(result.get("answer") or "(pas de réponse)")).replace("\n&gt;", "\n>"))
     for uncertainty in result.get("uncertainties") or []:
+        if "garde-fou code" in str(uncertainty):
+            continue  # message technique : les consignes restent affichées
         parts.append(f"⚠️ {html.escape(str(uncertainty))}")
     if result.get("clarification_question"):
         parts.append(f"❓ {html.escape(str(result['clarification_question']))}")
@@ -371,11 +373,21 @@ def _stats_html(tickets: dict) -> str:
     return "<div class='stats'>" + "".join(f"<div>{k}<b>{v}</b></div>" for k, v in items) + "</div>"
 
 
-def _remember(text: str, asked: list):
-    asked = list(asked or [])
-    if (text or "").strip():
-        asked.append(text.strip())
-    return asked, [[str(i), q] for i, q in enumerate(asked, 1)]
+def load_history(session: dict, clear: bool = False) -> list[list[str]]:
+    """Historique conservé par l'API (le plus récent en premier)."""
+    if not (session or {}).get("token"):
+        return []
+    try:
+        url = f"{_api_base()}/v1/history"
+        if clear:
+            httpx.delete(url, headers=_headers(session), timeout=15.0).raise_for_status()
+        resp = httpx.get(url, headers=_headers(session), timeout=15.0)
+        resp.raise_for_status()
+        return [[str(e.get("at", ""))[:16].replace("T", " "), str(e.get("question", ""))]
+                for e in reversed(resp.json().get("items") or [])]
+    except Exception:  # noqa: BLE001
+        gr.Warning("Historique indisponible pour le moment.")
+        return []
 
 
 # ------------------------------------------------------------------ UI -----
@@ -385,7 +397,6 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
     with gr.Blocks(title="MaintiDoc — Assistant automobile") as demo:
         session = gr.State({})
         chat = gr.State([])
-        asked = gr.State([])
         proposed_order = gr.State(None)
 
         with gr.Row(elem_id="login-split") as login_panel:
@@ -430,8 +441,10 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
                         open_history = gr.Button("Voir l’historique\nVos questions de cette session", elem_classes="card")
 
                   with gr.Tab("Historique", id="history"):
-                    history_table = gr.Dataframe(headers=["N°", "Question"], datatype=["str"] * 2,
+                    history_table = gr.Dataframe(headers=["Date (UTC)", "Question"], datatype=["str"] * 2,
                                                  interactive=False)
+                    gr.Markdown("Vos questions des 30 derniers jours (100 au maximum).")
+                    history_clear = gr.Button("Effacer mon historique", variant="stop")
 
                   with gr.Tab("💬 Assistant", id="assistant"):
                       with gr.Row():
@@ -534,6 +547,12 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
             button.click(lambda key=key: gr.Tabs(selected=key), outputs=[tabs])
         open_assistant.click(lambda: gr.Tabs(selected="assistant"), outputs=[tabs])
         open_history.click(lambda: gr.Tabs(selected="history"), outputs=[tabs])
+        for button in (nav["history"], open_history):
+            button.click(load_history, inputs=[session], outputs=[history_table])
+        history_clear.click(lambda state: load_history(state, clear=True), inputs=[session],
+                            outputs=[history_table],
+                            js="(s) => confirm('Effacer définitivement votre historique ?') ? s : null")
+
         def load_tickets(state: dict):
             user = state or {}
             empty = gr.update(choices=[], value=None)
@@ -601,10 +620,10 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
                      monitoring_status, monitoring_panel, monitoring_denied],
         ).then(load_pages, inputs=[session],
                outputs=page_outputs
-        ).then(lambda: ([], [], "", "", "", None, "", "", "", None, gr.Tabs(selected="home"), [], "", []),
+        ).then(lambda: ([], [], "", "", "", None, "", "", "", None, gr.Tabs(selected="home"), [], ""),
                outputs=[chat, chatbot, question, citations, approval_note, image,
                         approval_result, decision, reason, proposed_order, tabs,
-                        history_table, home_question, asked])
+                        history_table, home_question])
 
         # ------------------------------------------------------------- ask ---
         def on_ask(prompt: str, img, state: dict, history: list):
@@ -651,14 +670,11 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
 
         ask_outputs = [chatbot, question, citations, proposed_order, approve_button, approval_note]
         ask_inputs = [question, image, session, chat]
-        # La question est mémorisée AVANT l'envoi, qui vide le champ.
         for trigger in (ask_button.click, question.submit):
-            trigger(_remember, inputs=[question, asked], outputs=[asked, history_table]
-                    ).then(on_ask, inputs=ask_inputs, outputs=ask_outputs)
+            trigger(on_ask, inputs=ask_inputs, outputs=ask_outputs)
         for trigger in (home_send.click, home_question.submit):
-            trigger(_remember, inputs=[home_question, asked], outputs=[asked, history_table]
-                    ).then(lambda text: (text, "", gr.Tabs(selected="assistant")),
-                           inputs=[home_question], outputs=[question, home_question, tabs]
+            trigger(lambda text: (text, "", gr.Tabs(selected="assistant")),
+                    inputs=[home_question], outputs=[question, home_question, tabs]
                     ).then(on_ask, inputs=ask_inputs, outputs=ask_outputs)
 
         # ---------------------------------------------------------- approve --

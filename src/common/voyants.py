@@ -23,6 +23,12 @@ _VOYANTS = [  # ordre important : « ABS » avant « frein »
 
 def find_voyant(question: str) -> tuple[Path, str] | None:
     text = unicodedata.normalize("NFKD", question.lower()).encode("ascii", "ignore").decode()
+    # Schéma dessiné dans un PDF : la recherche textuelle ne peut pas le renvoyer.
+    schema = ICONS_DIR.parent / "schemas" / "abs-arborescence.png"
+    if (re.search(r"arborescence|logigramme|organigramme", text)
+            and re.search(r"vitesse de( la)? roue|\babs\b", text) and schema.exists()):
+        return schema, "Arborescence de recherche des défauts - capteurs de vitesse de roue (HELLA)"
+
     if not re.search(r"voyant|temoin|symbole", text):
         return None
     for key, pattern, label in _VOYANTS:
