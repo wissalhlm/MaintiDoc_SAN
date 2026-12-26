@@ -39,6 +39,78 @@ flowchart TD
     D <-.-> L["Ollama"]
     V <-.-> L
 ```
+### Séquence d'exécution d'une requête
+
+Le diagramme suivant illustre le cycle de traitement d'une requête dans MaintiDoc Automobile. Il présente les interactions entre l'interface utilisateur, l'API FastAPI, l'orchestrateur LangGraph, les agents spécialisés, Qdrant, Ollama et les outils MCP.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Technicien
+    participant I as Gradio / Telegram
+    participant API as API FastAPI
+    participant O as Orchestrateur
+    participant M as Agent maintenance
+    participant D as Agent documentaire
+    participant V as Agent vision
+    participant C as verify_answer
+    participant T as Outils MCP et brouillons
+    participant Q as Qdrant
+    participant L as Ollama
+    actor A as Admin
+
+    U->>I: Question (texte, photo ou vocal)
+    I->>API: POST /v1/ask avec jeton
+    API->>O: run_agent (question, rôle)
+    O->>O: Analyse et choix des agents
+
+    opt Précision requise ou erreur
+        O-->>API: Demande de précision ou erreur
+    end
+
+    opt Historique ou ticket
+        O->>M: État partagé
+        M->>T: Consulter ou préparer un brouillon
+        T-->>M: Résultat
+    end
+
+    opt Question documentaire
+        O->>D: État partagé
+        D->>Q: Recherche hybride filtrée par rôle
+        Q-->>D: Passages et pages
+        D->>L: Question et preuves
+        L-->>D: Réponse rédigée
+    end
+
+    opt Photo ou demande visuelle
+        O->>V: État partagé
+        V->>Q: Recherche visuelle
+        Q-->>V: Preuves visuelles
+        V->>L: Analyse de l'image
+        L-->>V: Réponse
+    end
+
+    O->>C: État complété par les agents
+    C->>C: Citations et consignes de sécurité
+    C-->>API: Réponse finale
+    API-->>I: Réponse, sources, brouillon éventuel
+    I-->>U: Affichage
+
+    opt Ticket en attente
+        A->>API: Approuver ou rejeter
+        alt Approuvé
+            API->>T: Création du ticket (simulée)
+        else Rejeté
+            API->>T: Statut rejeté
+        end
+    end
+```
+
+Ce diagramme met en évidence trois points importants :
+
+- **Orchestration conditionnelle :** seuls les agents nécessaires à la requête sont exécutés.
+- **État partagé :** les agents communiquent indirectement à travers `AgentState`, sans échanges directs de messages.
+- **Validation humaine :** aucun ticket n'est créé sans approbation explicite d'un administrateur.
 
 | Agent | Rôle |
 |---|---|
