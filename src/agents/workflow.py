@@ -342,7 +342,11 @@ def _invoke_with_optional_langsmith_tracing(graph, initial):
                 "mcp_calls": f"{int(result.get('mcp_calls') or 0)}/3",
                 "status": result.get("status", "unknown"),
             })
-            client.update_run(run_id, extra={"metadata": metadata})
+            try:
+                client.update_run(run_id, extra={"metadata": metadata})
+            except Exception as exc:  # noqa: BLE001
+                # L'observabilité ne doit jamais faire échouer une réponse.
+                logger.warning("Trace LangSmith non envoyée (%s).", type(exc).__name__)
             return result
     finally:
         client.close()
