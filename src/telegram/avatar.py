@@ -19,7 +19,7 @@ CLOSED_MOUTH = AVATAR_DIR / "mechanic-mouth-closed.png"
 OPEN_MOUTH = AVATAR_DIR / "mechanic-mouth-open.png"
 PIPER_MODEL = Path(os.getenv(
     "PIPER_MODEL",
-    str(ROOT / "models" / "piper" / "fr_FR-siwis-medium.onnx"),
+    str(ROOT / "models" / "piper" / "fr_FR-tom-medium.onnx"),
 ))
 FFMPEG_EXECUTABLE = os.getenv("FFMPEG_EXECUTABLE", "ffmpeg")
 VIDEO_FPS = 12
@@ -144,7 +144,7 @@ def create_avatar_video(text: str) -> Path:
             audio_path = work / "speech.wav"
             manifest = work / "frames.txt"
             subprocess.run(
-                [sys.executable, "-m", "piper_tts", "-m", str(model_path),
+                [sys.executable, "-m", "piper", "-m", str(model_path),
                  "-f", str(audio_path), "--", readout],
                 capture_output=True, check=True, timeout=180,
             )

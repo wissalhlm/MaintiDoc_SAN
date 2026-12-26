@@ -29,6 +29,7 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 
+from src.common.voyants import find_voyant
 from src.telegram import avatar
 
 load_dotenv()
@@ -251,6 +252,20 @@ def _download_voice(voice: dict) -> Path:
             prefix="maintidoc-telegram-voice-", suffix=suffix, delete=False) as audio:
         audio.write(response.content)
         return Path(audio.name)
+
+
+def _send_voyant(chat_id: int, question: str) -> None:
+    """Envoie le symbole demandé ; un échec ne remplace pas la réponse texte."""
+    found = find_voyant(question)
+    if not found:
+        return
+    path, label = found
+    try:
+        with httpx.Client(timeout=60) as client, path.open("rb") as image:
+            client.post(f"{TG}/sendPhoto", data={"chat_id": str(chat_id), "caption": label},
+                        files={"photo": (path.name, image, "image/png")}).raise_for_status()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Échec d'envoi du voyant (%s).", type(exc).__name__)
 
 
 def _send_video(chat_id: int, video_path: str | Path) -> dict:
@@ -573,6 +588,7 @@ def handle_update(update: dict) -> None:
             _format_answer(result, action),
             keyboard,
         )
+        _send_voyant(chat_id, question)
         _send_avatar(chat_id, result, action)
     except Exception as exc:  # noqa: BLE001
         _replace_waiting(chat_id, waiting.get("message_id"), _error_message(exc))

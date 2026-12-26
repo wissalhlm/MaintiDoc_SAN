@@ -1,6 +1,4 @@
 Voice model attribution
 
-The fr_FR-siwis-medium Piper voice uses the SIWIS French speech dataset.
-The model card identifies the dataset as licensed under CC-BY 4.0:
-https://huggingface.co/rhasspy/piper-voices/tree/main/fr/fr_FR/siwis/medium
-Dataset record: https://datashare.is.ed.ac.uk/handle/10283/2353
+Piper voice fr_FR-tom-medium. See its model card for the dataset and license:
+https://huggingface.co/rhasspy/piper-voices/tree/main/fr/fr_FR/tom/medium

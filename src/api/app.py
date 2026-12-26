@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from config.logging_config import get_logger
@@ -252,6 +252,11 @@ class ApproveRequest(BaseModel):
     idempotency_key: str | None = None
 
 
+class RejectRequest(BaseModel):
+    ticket_id: str
+    reason: str | None = None
+
+
 # ------------------------------------------------------------------ endpoints
 @app.get("/health")
 def health() -> dict[str, Any]:
@@ -347,6 +352,19 @@ def ask(req: AskRequest, user: AuthenticatedUser = Depends(get_current_user)) ->
         "error": out.get("error"),
         "latency_s": round(latency, 3),
     }
+
+
+@app.post("/v1/reject")
+def reject(req: RejectRequest,
+           user: AuthenticatedUser = Depends(require_api_permission("tickets:approve"))) -> dict[str, Any]:
+    """Refus humain d'un brouillon en attente (statut -> rejected)."""
+    from src.human_review.approval_manager import ApprovalManager
+    try:
+        ticket = ApprovalManager(_settings()).reject(
+            req.ticket_id, actor=user.username, actor_role=user.role.value, reason=req.reason)
+    except MaintiDocError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)[:300])
+    return {"ok": True, "ticket": ticket}
 
 
 @app.post("/v1/approve")
@@ -446,7 +464,24 @@ def document_source(document_id: str,
             resolved = matches[0].resolve()
     if not resolved.is_file() or not any(resolved.is_relative_to(r) for r in roots):
         raise HTTPException(status_code=404, detail="Fichier source introuvable")
-    return FileResponse(resolved, media_type="application/pdf", filename=resolved.name)
+    return FileResponse(resolved, media_type="application/pdf", filename=resolved.name,
+                        content_disposition_type="inline")
+
+
+@app.get("/v1/documents/{document_id}/pages/{page}")
+def document_page(document_id: str, page: int,
+                  user: AuthenticatedUser = Depends(get_current_user)) -> Response:
+    """Aperçu PNG d'une page citée (mêmes contrôles que la source PDF)."""
+    import pymupdf
+
+    source = document_source(document_id, user)
+    with pymupdf.open(source.path) as pdf:
+        if not 1 <= page <= pdf.page_count:
+            raise HTTPException(status_code=404, detail="Page inconnue")
+        sheet = pdf[page - 1]
+        zoom = min(2.0, 1400 / max(sheet.rect.width, sheet.rect.height))
+        png = sheet.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom)).tobytes("png")
+    return Response(content=png, media_type="image/png")
 
 
 @app.get("/v1/monitoring/summary")

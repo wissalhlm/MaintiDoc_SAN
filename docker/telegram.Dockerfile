@@ -8,18 +8,13 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONIOENCODING=utf-8 \
     PIP_NO_CACHE_DIR=1 \
     PYTHONPATH=/app \
-    PIPER_MODEL=/app/models/piper/fr_FR-siwis-medium.onnx
+    PIPER_MODEL=/app/models/piper/fr_FR-tom-medium.onnx
 
 WORKDIR /app
 
-RUN for attempt in 1 2 3; do \
-        rm -rf /var/lib/apt/lists/*; \
-        apt-get -o Acquire::Retries=3 -o Acquire::http::No-Cache=true update && \
-        apt-get -o Acquire::Retries=3 -o Acquire::http::No-Cache=true \
-            install -y --no-install-recommends ffmpeg && break; \
-        if [ "$attempt" -eq 3 ]; then exit 1; fi; \
-        sleep 5; \
-    done && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ffmpeg && \
+    rm -rf /var/lib/apt/lists/*
 
 COPY requirements-docker.txt ./
 RUN python -m pip install --upgrade pip && \
@@ -27,7 +22,7 @@ RUN python -m pip install --upgrade pip && \
     python -m pip install -r requirements-docker.txt
 
 RUN mkdir -p /app/models/piper && \
-    python -c "from urllib.request import urlretrieve; base='https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/siwis/medium/fr_FR-siwis-medium'; urlretrieve(base+'.onnx', '/app/models/piper/fr_FR-siwis-medium.onnx'); urlretrieve(base+'.onnx.json', '/app/models/piper/fr_FR-siwis-medium.onnx.json')"
+    python -c "from urllib.request import urlretrieve; base='https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/tom/medium/fr_FR-tom-medium'; urlretrieve(base+'.onnx', '/app/models/piper/fr_FR-tom-medium.onnx'); urlretrieve(base+'.onnx.json', '/app/models/piper/fr_FR-tom-medium.onnx.json')"
 
 COPY config ./config
 COPY src ./src

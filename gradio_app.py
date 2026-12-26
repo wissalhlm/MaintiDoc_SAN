@@ -26,6 +26,7 @@ import gradio as gr
 import httpx
 
 from config.settings import Settings, get_settings
+from src.common.voyants import find_voyant
 
 
 def _api_base() -> str:
@@ -98,7 +99,7 @@ def api_monitoring(session: dict) -> dict:
 
 # ------------------------------------------------------------- formatage ---
 def _citation_html(citations: list[dict], token: str) -> str:
-    base = _api_base()
+    base = _public_api_base()
     cards = []
     for citation in citations or []:
         document_id = str(citation.get("document_id") or "")
@@ -115,9 +116,21 @@ def _citation_html(citations: list[dict], token: str) -> str:
             f'<a href="{html.escape(url, quote=True)}" target="_blank" '
             'rel="noopener">Ouvrir la source'
             + (f" — page {page}" if page else "")
-            + "</a></div>"
+            + "</a>"
+            + f'<img src="{html.escape(url.split("/source?")[0])}/pages/{page}'
+              f'?access_token={quote(token, safe="")}" alt="Aperçu de la page {page}" '
+              'loading="lazy" style="width:100%;margin-top:8px;border:1px solid #dbe6f7"></div>'
         )
     return "".join(cards) or "<p>Aucune citation.</p>"
+
+
+def _voyant_messages(question: str) -> list[dict]:
+    found = find_voyant(question)
+    if not found:
+        return []
+    path, label = found
+    return [{"role": "assistant", "content": f"**{label}**"},
+            {"role": "assistant", "content": {"path": str(path), "alt_text": label}}]
 
 
 def _answer_text(result: dict) -> str:
@@ -125,7 +138,7 @@ def _answer_text(result: dict) -> str:
     status = str(result.get("status") or "")
     if status and status not in ("answered", "success"):
         parts.append(f"**Statut : {html.escape(status)}**")
-    parts.append(html.escape(str(result.get("answer") or "(pas de réponse)")))
+    parts.append(html.escape(str(result.get("answer") or "(pas de réponse)")).replace("\n&gt;", "\n>"))
     for uncertainty in result.get("uncertainties") or []:
         parts.append(f"⚠️ {html.escape(str(uncertainty))}")
     if result.get("clarification_question"):
@@ -185,17 +198,32 @@ def _mcp_rows(mcp: dict) -> list[list[str]]:
     return rows
 
 
+def _public_api_base() -> str:
+    """Adresse de l'API vue par le navigateur (« api:8000 » n'existe que dans Docker)."""
+    return (os.getenv("MAINTIDOC_API_PUBLIC_URL") or _api_base()).rstrip("/")
+
+
+def api_reject(session: dict, ticket_id: str, reason: str) -> dict:
+    resp = httpx.post(f"{_api_base()}/v1/reject", json={"ticket_id": ticket_id, "reason": reason or None},
+                      headers=_headers(session), timeout=30.0)
+    if resp.status_code >= 400:
+        return {"ok": False, "error": resp.text[:300]}
+    return resp.json()
+
+
 def _banner(name: str = "") -> str:
-    hello = f"Bonjour {html.escape(name)}" if name else "Bonjour"
-    return (f"<h2>{hello} 👋</h2><p>Décrivez la panne ou le voyant : "
-            "vous obtenez une réponse avec ses sources.</p>")
+    hello = f"Bonjour {html.escape(name)} !" if name else "Bonjour !"
+    photo = _photo("banner")
+    return (f"<div class='banner{' photo' if photo else ''}' style='{photo}'><div><h2>{hello} 👋</h2>"
+            "<p>Posez votre question sur la maintenance automobile,<br>et obtenez une réponse "
+            f"sourcée.</p></div>{'' if photo else CAR}</div>")
 
 
 def _documents_html(session: dict) -> str:
     """Catalogue corpus.csv filtré par rôle ; l'API revérifie l'accès à l'ouverture."""
     user = session or {}
     path = Path(__file__).parent / "data" / "corpus.csv"
-    if not user.get("token") or not path.exists():
+    if user.get("role") != "admin" or not path.exists():
         return ""
     rows = []
     with path.open(encoding="utf-8-sig", newline="") as handle:
@@ -203,7 +231,7 @@ def _documents_html(session: dict) -> str:
             roles = (doc.get("droits") or "").split(";")
             if user.get("role") != "admin" and roles != [""] and user.get("role") not in roles:
                 continue
-            url = (f"{_api_base()}/v1/documents/{quote(doc['document_id'], safe='')}/source"
+            url = (f"{_public_api_base()}/v1/documents/{quote(doc['document_id'], safe='')}/source"
                    f"?access_token={quote(user['token'], safe='')}")
             rows.append(f"<tr><td>{html.escape(doc.get('titre') or doc.get('title') or doc['document_id'])}</td>"
                         f"<td>{html.escape(doc.get('axe') or '')}</td>"
@@ -247,53 +275,107 @@ def _monitoring_empty(message: str):
 # ----------------------------------------------------------------- style ----
 THEME = gr.themes.Base(
     primary_hue="blue", neutral_hue="slate", radius_size="lg",
-    font=[gr.themes.GoogleFont("Barlow"), "Segoe UI", "sans-serif"],
-).set(
-    body_background_fill="#eef3fa", body_background_fill_dark="#eef3fa",
-    button_primary_background_fill="#0b63d8",
-    button_primary_background_fill_hover="#084aa3",
-    button_primary_text_color="#ffffff",
-)
+    font=[gr.themes.GoogleFont("Inter"), "Segoe UI", "sans-serif"],
+).set(body_background_fill="#f4f7fc", body_background_fill_dark="#f4f7fc",
+      button_primary_background_fill="#0b63d8", button_primary_background_fill_hover="#084aa3",
+      button_primary_text_color="#ffffff")
 
 # L'interface est toujours claire, même si Windows est en mode sombre.
 LIGHT_JS = "() => { document.body.classList.remove('dark'); }"
 
+LOGO = ('<svg viewBox="0 0 200 90" width="190" aria-hidden="true" fill="none" stroke-linecap="round">'
+        '<circle cx="128" cy="30" r="17" stroke="#1683ff" stroke-width="9"/>'
+        '<circle cx="128" cy="30" r="24" stroke="#1683ff" stroke-width="7" stroke-dasharray="8 10.8"/>'
+        '<path d="M14 68c4-18 22-22 42-26 14-14 26-20 46-20s34 10 46 24c22 4 36 10 40 22" stroke="#fff" stroke-width="7"/>'
+        '<path d="M55 72h72m4-7a10 10 0 1 0 14 12" stroke="#1683ff" stroke-width="8"/></svg>')
+CAR = ('<svg viewBox="0 0 420 170" width="400" aria-hidden="true">'
+       '<path d="M20 125q0-35 45-42l55-10q45-45 115-43q65 2 105 48q62 8 62 40v17H20z" fill="#cfe0f7"/>'
+       '<path d="M140 74q35-32 90-31v33zM245 43q45 3 75 37l-75-3z" fill="#0d2f63"/>'
+       '<circle cx="105" cy="135" r="30" fill="#040d20" stroke="#8fb4e8" stroke-width="9"/>'
+       '<circle cx="325" cy="135" r="30" fill="#040d20" stroke="#8fb4e8" stroke-width="9"/>'
+       '<path d="M24 108h34M372 105h28" stroke="#1683ff" stroke-width="9" stroke-linecap="round"/></svg>')
+
+
+def _photo(name: str) -> str:
+    """Photo facultative data/ui/<name>.jpg, sinon dégradé seul."""
+    path = Path(__file__).parent / "data" / "ui" / f"{name}.jpg"
+    if not path.is_file():
+        return ""
+    data = base64.b64encode(path.read_bytes()).decode("ascii")
+    return (f"background-image:linear-gradient(100deg,#06142bf2 30%,#06142b55),"
+            f"url(data:image/jpeg;base64,{data});")
+
+
+BRAND = f"<div class='brand'>{LOGO}<b>Mainti<i>Doc_SAN</i></b></div>"
+SHOWCASE = (f"<div class='showcase' style='{_photo('login')}'>{BRAND}"
+            "<p>Assistant RAG de maintenance automobile</p>"
+            "<p><em>Posez vos questions, accédez à la documentation<br>et créez vos tickets "
+            f"en toute simplicité.</em></p>{CAR}<div class='perks'><span>Documentation<br>technique</span>"
+            "<span>Réponses<br>sourcées</span><span>Gestion<br>de tickets</span></div></div>")
+
 CSS = """
-.gradio-container { max-width: 1240px !important; margin: 0 auto !important; }
+.gradio-container { width: 100% !important; max-width: 1400px !important; margin: 0 auto !important; }
 footer { display: none !important; }
-#login-split { min-height: 82vh; gap: 0; align-items: stretch;
-  border: 1px solid #e4e4e7; }
-#showcase { background: linear-gradient(160deg,#06142b,#0d2f63); justify-content: center; padding: 40px;
-  border-bottom: 8px solid #1683ff; }
-#showcase h1 { color: #fff; font: 700 3.4rem "Barlow Condensed", "Barlow", sans-serif;
-  margin: 0; }
-#showcase p { color: #c4c7cd; font-size: 1.1rem; }
-#showcase svg { width: 100%; max-width: 480px; margin-top: 32px; }
-#login-form { justify-content: center; padding: 56px; }
-#login-form h2 { font-size: 1.8rem; margin: 0; }
-#user-bar { align-items: center; background: #06142b; border-radius: 12px; padding: 12px 20px; }
-#user-bar, #user-bar * { color: #fff; }
-#logout { background: #0b63d8; }
-#login-split { border-radius: 16px; overflow: hidden; background: #fff; }
-#hero { background: linear-gradient(115deg,#06142b 55%,#0b63d8); border-radius: 16px; padding: 28px 32px; }
-#hero h2, #hero p { color: #fff; margin: 0 0 6px; }
-#brand { font-size: 1.4rem; font-weight: 700; }
-#logout { flex: 0 0 auto; min-width: 150px; }
-#refresh { align-self: flex-end; width: auto; min-width: 160px; }
-.section-title h3 { font-size: 1rem; margin: 12px 0 0; }
+body, .gradio-container { background: #f4f7fc !important; }
+.brand { text-align: center; } .brand b { display: block; font-size: 1.5rem; color: #fff; }
+.brand i { font-style: normal; color: #1683ff; }
+#login-split { min-height: 88vh; gap: 0; background: #fff; border-radius: 20px; overflow: hidden;
+  box-shadow: 0 20px 60px #06142b30; }
+.showcase { min-height: 88vh; box-sizing: border-box; padding: 40px 24px; display: flex; flex-direction: column;
+  align-items: center; justify-content: space-between; text-align: center; background-color: #06142b;
+  background-image: radial-gradient(circle at 50% 70%,#0b63d877,transparent 60%); background-size: cover; background-position: center; }
+.showcase .brand b { font-size: 3rem; } .showcase p { color: #fff; margin: 0; font-size: 1.1rem; }
+.showcase svg { max-width: 100%; height: auto; } .showcase .brand b { font-size: 2.6rem !important; }
+.showcase p, .showcase em, .perks span { color: #fff !important; }
+#showcase { flex: 6 1 0 !important; min-width: 360px !important; padding: 0 !important; }
+#login-form { flex: 5 1 0 !important; }
+.perks { display: flex; gap: 32px; color: #fff; } .perks span { border-top: 3px solid #1683ff; padding-top: 8px; }
+#login-form { justify-content: center; padding: 48px 10%; text-align: center; }
+#login-form h2 { font-size: 2.2rem; color: #06142b; }
+#shell { gap: 20px; align-items: stretch; }
+#side { flex: 0 0 230px !important; min-width: 230px !important; background: linear-gradient(#06142b,#0a2450);
+  border-radius: 16px; padding: 20px 12px; min-height: 88vh; }
+#side button { background: transparent; color: #fff; border: 0; justify-content: flex-start; box-shadow: none; }
+#side button:hover, #side button.active { background: #0b63d8; }
+.online { color: #fff; margin-top: 40px; padding: 12px; border: 1px solid #1d3b6b; border-radius: 10px; }
+.online:before { content: "●"; color: #22c55e; margin-right: 8px; }
+#tabs [role="tablist"], #tabs .tab-wrapper { display: none !important; }
+#user-bar { align-items: center; justify-content: flex-end; }
+#user-bar > div:first-child { text-align: right; } #logout { flex: 0 0 auto; min-width: 150px; }
+#hero { border-radius: 16px; overflow: hidden; }
+.banner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; min-height: 200px;
+  padding: 16px 32px; background: linear-gradient(110deg,#eaf2ff 45%,#8fbcf5 75%,#0b63d8); background-size: cover; }
+.banner h2 { font-size: 2.2rem; color: #06142b; margin: 0; } .banner p { color: #17365f; }
+.banner svg { max-width: 100%; width: 340px; }
+.banner.photo h2, .banner.photo p { color: #fff; }
+#ask-bar { background: #fff; border: 1px solid #cfe0f7; border-radius: 14px; padding: 8px; align-items: center; }
+.pill { border-radius: 99px !important; background: #eaf2ff !important; border: 1px solid #cfe0f7 !important; font-size: .9rem; }
+.card { background: #fff !important; min-height: 90px; border: 1px solid #dbe6f7 !important; box-shadow: 0 6px 18px #06142b12;
+  white-space: pre-line; color: #0b3c85 !important; }
+.stats { display: flex; gap: 14px; flex-wrap: wrap; }
+.stats div { flex: 1; min-width: 130px; background: #fff; border-radius: 14px; padding: 14px 18px;
+  border-left: 5px solid #1683ff; box-shadow: 0 6px 18px #06142b12; }
+.stats b { display: block; font-size: 1.8rem; }
+table { background: #fff; border-collapse: collapse; } table th, table td { padding: 12px; border: 0;
+  border-bottom: 1px solid #e3ebf7; text-align: left; }
+#review { background: #fff; border-radius: 16px; padding: 16px; }
+@media (max-width: 800px) { #shell { flex-direction: column; } #side { flex: 1 1 auto !important; min-height: 0; }
+  .showcase { min-height: 0; } }
 """
 
-SHOWCASE = """<h1>MaintiDoc</h1>
-<p>Du symptôme à l’ordre de réparation, documents à l’appui.</p>
-<svg viewBox="0 0 480 270" role="img" aria-label="Voiture vue de face">
-  <path fill="none" stroke="#e4e4e7" stroke-width="3" stroke-linejoin="round"
-    d="M90 130l42-78q8-14 24-16q84-10 168 0q16 2 24 16l42 78q26 10 26 40v52H64v-52q0-30 26-40z
-       M90 130q150-22 300 0 M120 120l34-62q86-10 172 0l34 62q-120-14-240 0z
-       M90 135l-34-6v-20l48 4 M390 135l34-6v-20l-48 4 M80 222v26h54v-26 M346 222v26h54v-26"/>
-  <path fill="#ffffff" d="M84 164l78 10-8 22-64-6z M396 164l-78 10 8 22 64-6z"/>
-  <path fill="none" stroke="#1683ff" stroke-width="4"
-    d="M182 172h116l-12 30h-92z M16 262h448"/>
-</svg>"""
+
+def _stats_html(tickets: dict) -> str:
+    counts = tickets.get("by_status") or {}
+    items = [("Total", sum(counts.values())), ("En attente", counts.get("pending_approval", 0)),
+             ("Créés", counts.get("created_simulated", 0)), ("Rejetés", counts.get("rejected", 0))]
+    return "<div class='stats'>" + "".join(f"<div>{k}<b>{v}</b></div>" for k, v in items) + "</div>"
+
+
+def _remember(text: str, asked: list):
+    asked = list(asked or [])
+    if (text or "").strip():
+        asked.append(text.strip())
+    return asked, [[str(i), q] for i, q in enumerate(asked, 1)]
 
 
 # ------------------------------------------------------------------ UI -----
@@ -303,95 +385,123 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
     with gr.Blocks(title="MaintiDoc — Assistant automobile") as demo:
         session = gr.State({})
         chat = gr.State([])
+        asked = gr.State([])
         proposed_order = gr.State(None)
 
         with gr.Row(elem_id="login-split") as login_panel:
             with gr.Column(elem_id="showcase", min_width=340):
                 gr.HTML(SHOWCASE, padding=False)
             with gr.Column(elem_id="login-form", min_width=340):
-                gr.Markdown("## 🚘 Connexion\nAccédez à votre atelier.")
+                gr.Markdown("## Connexion\nAccédez à votre assistant MaintiDoc_SAN")
                 username = gr.Textbox(label="Identifiant")
                 password = gr.Textbox(label="Mot de passe", type="password")
                 login_button = gr.Button("Se connecter", variant="primary")
                 login_status = gr.Markdown()
 
         with gr.Column(visible=False) as workspace:
-            with gr.Row(elem_id="user-bar"):
-                gr.HTML("MaintiDoc", elem_id="brand", padding=False)
-                user_label = gr.Markdown()
-                logout_button = gr.Button("Se déconnecter", size="sm",
-                                          scale=0, elem_id="logout")
+            with gr.Row(elem_id="shell"):
+              with gr.Column(elem_id="side"):
+                gr.HTML(BRAND, padding=False)
+                nav = {key: gr.Button(label, visible=key in ("home", "assistant", "history"))
+                       for key, label in (("home", "⌂  Accueil"), ("assistant", "✦  Assistant"),
+                                          ("history", "◷  Historique"), ("tickets", "▤  Tickets"),
+                                          ("documents", "▥  Documentation"), ("monitoring", "◔  Monitoring"))}
+                gr.HTML("<div class='online'>Session connectée</div>", padding=False)
+              with gr.Column(scale=5):
+                with gr.Row(elem_id="user-bar"):
+                    user_label = gr.Markdown()
+                    logout_button = gr.Button("Se déconnecter", size="sm", scale=0, elem_id="logout")
 
-            with gr.Tabs() as tabs:
-                with gr.Tab("🏠 Accueil", id="home"):
+                with gr.Tabs(elem_id="tabs") as tabs:
+                  with gr.Tab("Accueil", id="home"):
                     hero = gr.HTML(_banner(), elem_id="hero", padding=False)
-                    gr.Markdown("### Exemples de questions")
+                    with gr.Row(elem_id="ask-bar"):
+                        home_question = gr.Textbox(show_label=False, container=False, scale=8,
+                                                   placeholder="Votre question ici…")
+                        home_send = gr.Button("➤ Envoyer", variant="primary", scale=1, min_width=110)
+                    gr.Markdown("**Exemples de questions :**")
                     with gr.Row():
-                        examples = [gr.Button(text) for text in (
+                        examples = [gr.Button(text, elem_classes="pill", size="sm") for text in (
                             "Le voyant de batterie est allumé, que faire ?",
-                            "Mon voyant moteur clignote, puis-je rouler ?",
+                            "Pourquoi le voyant ABS s’allume ?",
                             "Comment contrôler un capteur de vilebrequin ?")]
-                # ------------------------------------------------ A. Assistant
-                with gr.Tab("💬 Assistant", id="assistant"):
                     with gr.Row():
-                        with gr.Column(scale=3, min_width=420):
-                            chatbot = gr.Chatbot(label="Conversation", height=480)
-                            question = gr.Textbox(
-                                label="Question",
-                                placeholder="Posez une question sur la documentation automobile")
-                            ask_button = gr.Button("Envoyer", variant="primary")
-                        with gr.Column(scale=1, min_width=260):
-                            image = gr.Image(label="Photo (optionnelle)",
-                                             type="filepath", height=180)
-                            gr.Markdown("### Citations et sources",
-                                        elem_classes="section-title")
-                            citations = gr.HTML()
-                            approval_note = gr.Markdown()
-                            approve_button = gr.Button("Approuver et créer l'ordre",
-                                                       variant="primary", visible=False)
-                            approval_result = gr.Markdown()
+                        open_assistant = gr.Button("Joindre une photo\nPosez une question avec une image", elem_classes="card")
+                        open_history = gr.Button("Voir l’historique\nVos questions de cette session", elem_classes="card")
 
-                with gr.Tab("🎫 Tickets"):
-                    ticket_note = gr.Markdown()
-                    my_tickets = gr.Dataframe(
-                        headers=["Ticket", "Véhicule", "Titre", "Statut", "Par"],
-                        datatype=["str"] * 5, interactive=False)
-                    ticket_refresh = gr.Button("Actualiser les tickets")
+                  with gr.Tab("Historique", id="history"):
+                    history_table = gr.Dataframe(headers=["N°", "Question"], datatype=["str"] * 2,
+                                                 interactive=False)
 
-                with gr.Tab("📚 Documents"):
-                    documents = gr.HTML()
+                  with gr.Tab("💬 Assistant", id="assistant"):
+                      with gr.Row():
+                          with gr.Column(scale=3, min_width=420):
+                              chatbot = gr.Chatbot(label="Conversation", height=480)
+                              question = gr.Textbox(
+                                  label="Question",
+                                  placeholder="Posez une question sur la documentation automobile")
+                              ask_button = gr.Button("Envoyer", variant="primary")
+                          with gr.Column(scale=1, min_width=260):
+                              image = gr.Image(label="Photo (optionnelle)",
+                                               type="filepath", height=180)
+                              gr.Markdown("### Citations et sources",
+                                          elem_classes="section-title")
+                              citations = gr.HTML()
+                              approval_note = gr.Markdown()
+                              approve_button = gr.Button("Approuver et créer l'ordre",
+                                                         variant="primary", visible=False)
+                              approval_result = gr.Markdown()
 
-                # ------------------------------------------------ B. Monitoring
-                with gr.Tab("📊 Monitoring"):
-                    monitoring_denied = gr.Markdown(
-                        "⛔ Monitoring réservé aux administrateurs.", visible=False)
-                    with gr.Column(visible=False) as monitoring_panel:
-                        gr.Markdown("### État des services", elem_classes="section-title")
-                        services_df = gr.Dataframe(
-                            headers=["Service", "État", "Détail", "Latence"],
-                            datatype=["str"] * 4, interactive=False)
-                        refresh_button = gr.Button("Actualiser", variant="secondary",
-                                                   size="sm", elem_id="refresh")
-                        gr.Markdown("### Agents (metrics.jsonl)", elem_classes="section-title")
-                        agents_df = gr.Dataframe(
-                            headers=["Indicateur", "Valeur", "", "", "", ""],
-                            datatype=["str"] * 6, interactive=False)
-                        gr.Markdown("### Appels MCP (audit)", elem_classes="section-title")
-                        mcp_df = gr.Dataframe(
-                            headers=["Outil", "Total", "OK", "Échecs", "Durée moy."],
-                            datatype=["str"] * 5, interactive=False)
-                        gr.Markdown("### Tickets (file de revue)", elem_classes="section-title")
-                        tickets_df = gr.Dataframe(
-                            headers=["Ticket", "Véhicule", "Titre", "Statut", "Par"],
-                            datatype=["str"] * 5, interactive=False)
-                        gr.Markdown("### Logs d'audit", elem_classes="section-title")
-                        with gr.Row():
-                            event_filter = gr.Textbox(label="Filtre événement", scale=1)
-                            actor_filter = gr.Textbox(label="Filtre acteur", scale=1)
-                        logs_df = gr.Dataframe(
-                            headers=["Timestamp", "Événement", "Acteur", "Détails"],
-                            datatype=["str"] * 4, interactive=False)
-                        monitoring_status = gr.Markdown()
+                  with gr.Tab("Tickets", id="tickets", visible=False) as tickets_tab:
+                      ticket_stats_box = gr.HTML()
+                      ticket_note = gr.Markdown()
+                      my_tickets = gr.Dataframe(
+                          headers=["Ticket", "Véhicule", "Titre", "Statut", "Par"],
+                          datatype=["str"] * 5, interactive=False)
+                      ticket_refresh = gr.Button("Actualiser les tickets")
+                      with gr.Column(elem_id="review"):
+                          gr.Markdown("### Décision sur un ticket en attente")
+                          pending = gr.Dropdown(label="Ticket en attente", choices=[], value=None)
+                          reason = gr.Textbox(label="Motif du refus (facultatif)")
+                          with gr.Row():
+                              accept_button = gr.Button("✅ Approuver", variant="primary")
+                              reject_button = gr.Button("✖ Rejeter", variant="stop")
+                          decision = gr.Markdown()
+
+                  with gr.Tab("Documentation", id="documents", visible=False) as documents_tab:
+                      documents = gr.HTML()
+
+                  # ------------------------------------------------ B. Monitoring
+                  with gr.Tab("Monitoring", id="monitoring", visible=False) as monitoring_tab:
+                      monitoring_denied = gr.Markdown(
+                          "⛔ Monitoring réservé aux administrateurs.", visible=False)
+                      with gr.Column(visible=False) as monitoring_panel:
+                          gr.Markdown("### État des services", elem_classes="section-title")
+                          services_df = gr.Dataframe(
+                              headers=["Service", "État", "Détail", "Latence"],
+                              datatype=["str"] * 4, interactive=False)
+                          refresh_button = gr.Button("Actualiser", variant="secondary",
+                                                     size="sm", elem_id="refresh")
+                          gr.Markdown("### Agents (metrics.jsonl)", elem_classes="section-title")
+                          agents_df = gr.Dataframe(
+                              headers=["Indicateur", "Valeur", "", "", "", ""],
+                              datatype=["str"] * 6, interactive=False)
+                          gr.Markdown("### Appels MCP (audit)", elem_classes="section-title")
+                          mcp_df = gr.Dataframe(
+                              headers=["Outil", "Total", "OK", "Échecs", "Durée moy."],
+                              datatype=["str"] * 5, interactive=False)
+                          gr.Markdown("### Tickets (file de revue)", elem_classes="section-title")
+                          tickets_df = gr.Dataframe(
+                              headers=["Ticket", "Véhicule", "Titre", "Statut", "Par"],
+                              datatype=["str"] * 5, interactive=False)
+                          gr.Markdown("### Logs d'audit", elem_classes="section-title")
+                          with gr.Row():
+                              event_filter = gr.Textbox(label="Filtre événement", scale=1)
+                              actor_filter = gr.Textbox(label="Filtre acteur", scale=1)
+                          logs_df = gr.Dataframe(
+                              headers=["Timestamp", "Événement", "Acteur", "Détails"],
+                              datatype=["str"] * 4, interactive=False)
+                          monitoring_status = gr.Markdown()
 
         # ---------------------------------------------------------- login ----
         def do_login(name: str, secret: str, state: dict, history: list):
@@ -420,22 +530,53 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
             button.click(lambda text: (text, gr.Tabs(selected="assistant")),
                          inputs=[button], outputs=[question, tabs])
 
+        for key, button in nav.items():
+            button.click(lambda key=key: gr.Tabs(selected=key), outputs=[tabs])
+        open_assistant.click(lambda: gr.Tabs(selected="assistant"), outputs=[tabs])
+        open_history.click(lambda: gr.Tabs(selected="history"), outputs=[tabs])
         def load_tickets(state: dict):
             user = state or {}
+            empty = gr.update(choices=[], value=None)
             if user.get("role") != "admin":
-                return [], "La liste des tickets est réservée aux administrateurs."
+                return [], "", empty, ""
             try:
-                data = api_monitoring(user)
+                tickets = api_monitoring(user).get("tickets") or {}
             except Exception as exc:  # noqa: BLE001
-                return [], f"Tickets indisponibles : {_fmt_error(exc)}"
-            return _ticket_rows(data.get("tickets") or {}), ""
+                return [], f"Tickets indisponibles : {_fmt_error(exc)}", empty, ""
+            waiting = [(f"{t.get('ticket_id')} · {t.get('equipment_id')} · {str(t.get('title'))[:60]}",
+                        t.get("ticket_id"))
+                       for t in tickets.get("recent") or [] if t.get("status") == "pending_approval"]
+            return (_ticket_rows(tickets), f"**{len(waiting)} ticket(s) en attente de décision**",
+                    gr.update(choices=waiting, value=waiting[0][1] if waiting else None),
+                    _stats_html(tickets))
 
         def load_pages(state: dict):
-            return (_banner((state or {}).get("display_name", "")),
-                    _documents_html(state), *load_tickets(state))
+            admin = (state or {}).get("role") == "admin"
+            return (_banner((state or {}).get("display_name", "")), _documents_html(state),
+                    *load_tickets(state), *[gr.update(visible=admin)] * 6)
 
-        ticket_refresh.click(load_tickets, inputs=[session],
-                             outputs=[my_tickets, ticket_note])
+        def decide(accept: bool, ticket_id: str, why: str, state: dict):
+            if (state or {}).get("role") != "admin" or not ticket_id:
+                return "Aucun ticket à traiter."
+            try:
+                result = (api_approve(state, {"ticket_id": ticket_id}) if accept
+                          else api_reject(state, ticket_id, why))
+            except Exception as exc:  # noqa: BLE001
+                return f"Erreur : {_fmt_error(exc)}"
+            if not result.get("ok"):
+                return f"❌ Échec : {html.escape(str(result.get('error')))}"
+            return f"Ticket **{ticket_id}** {'approuvé ✅' if accept else 'rejeté ✖'}."
+
+        ticket_outputs = [my_tickets, ticket_note, pending, ticket_stats_box]
+        ticket_refresh.click(load_tickets, inputs=[session], outputs=ticket_outputs)
+        for button, accept in ((accept_button, True), (reject_button, False)):
+            button.click(lambda t, w, u, accept=accept: decide(accept, t, w, u),
+                         inputs=[pending, reason, session], outputs=[decision]
+                         ).then(load_tickets, inputs=[session], outputs=ticket_outputs)
+        tickets_tab.select(load_tickets, inputs=[session], outputs=ticket_outputs)
+
+        page_outputs = [hero, documents, *ticket_outputs, tickets_tab, documents_tab, monitoring_tab,
+                        nav["tickets"], nav["documents"], nav["monitoring"]]
 
         login_button.click(
             do_login,
@@ -443,7 +584,7 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
             outputs=[session, login_status, chat, login_panel, workspace,
                      user_label, monitoring_panel, monitoring_denied],
         ).then(load_pages, inputs=[session],
-               outputs=[hero, documents, my_tickets, ticket_note])
+               outputs=page_outputs)
 
         # ---------------------------------------------------------- logout ---
         def do_logout(state: dict, history: list):
@@ -459,7 +600,11 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
                      user_label, approval_result, proposed_order, approve_button,
                      monitoring_status, monitoring_panel, monitoring_denied],
         ).then(load_pages, inputs=[session],
-               outputs=[hero, documents, my_tickets, ticket_note])
+               outputs=page_outputs
+        ).then(lambda: ([], [], "", "", "", None, "", "", "", None, gr.Tabs(selected="home"), [], "", []),
+               outputs=[chat, chatbot, question, citations, approval_note, image,
+                        approval_result, decision, reason, proposed_order, tabs,
+                        history_table, home_question, asked])
 
         # ------------------------------------------------------------- ask ---
         def on_ask(prompt: str, img, state: dict, history: list):
@@ -486,6 +631,7 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
             new_history.append({"role": "user",
                                 "content": question_text or "[photo]"})
             new_history.append({"role": "assistant", "content": _answer_text(result)})
+            new_history.extend(_voyant_messages(question_text))
 
             order = result.get("proposed_order")
             can_approve = user.get("role") == "admin" and bool(order)
@@ -493,7 +639,7 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
             if result.get("proposed_action") and not order:
                 note = "Une action est proposée mais sans brouillon exploitable."
             elif order and not can_approve:
-                note = "Approbation réservée au rôle administrateur."
+                note = "Demande transmise : en attente de la décision de l’administrateur."
             return (
                 new_history,
                 "",
@@ -503,12 +649,17 @@ def build_app(settings: Settings | None = None) -> gr.Blocks:
                 note,
             )
 
-        ask_button.click(
-            on_ask,
-            inputs=[question, image, session, chat],
-            outputs=[chatbot, question, citations, proposed_order,
-                     approve_button, approval_note],
-        )
+        ask_outputs = [chatbot, question, citations, proposed_order, approve_button, approval_note]
+        ask_inputs = [question, image, session, chat]
+        # La question est mémorisée AVANT l'envoi, qui vide le champ.
+        for trigger in (ask_button.click, question.submit):
+            trigger(_remember, inputs=[question, asked], outputs=[asked, history_table]
+                    ).then(on_ask, inputs=ask_inputs, outputs=ask_outputs)
+        for trigger in (home_send.click, home_question.submit):
+            trigger(_remember, inputs=[home_question, asked], outputs=[asked, history_table]
+                    ).then(lambda text: (text, "", gr.Tabs(selected="assistant")),
+                           inputs=[home_question], outputs=[question, home_question, tabs]
+                    ).then(on_ask, inputs=ask_inputs, outputs=ask_outputs)
 
         # ---------------------------------------------------------- approve --
         def on_approve(order: dict | None, state: dict):
